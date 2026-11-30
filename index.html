@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796024540214" />
+  <meta name="app-build-id" content="1796028644533" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -17472,6 +17472,7 @@ function App() {
       const [authLoading, setAuthLoading] = useState(() => {
         return typeof AuthService !== 'undefined' ? !AuthService.getSavedSession() : false;
       });
+      const [authSdkChecked, setAuthSdkChecked] = useState(false);
       const [pendingServantsCount, setPendingServantsCount] = useState(0);
       const [onlineCollaborators, setOnlineCollaborators] = useState([]);
       const [incomingLiveSession, setIncomingLiveSession] = useState(null);
@@ -17504,6 +17505,7 @@ function App() {
         }
 
         if (!auth) {
+          setAuthSdkChecked(true);
           setAuthLoading(false);
           return;
         }
@@ -17537,16 +17539,40 @@ function App() {
               if (typeof AuthService !== 'undefined') AuthService.clearSession();
             }
           }
+          setAuthSdkChecked(true);
           setAuthLoading(false);
         });
 
-        const timer = setTimeout(() => setAuthLoading(false), 1200);
+        const timer = setTimeout(() => {
+          setAuthSdkChecked(true);
+          setAuthLoading(false);
+        }, 1200);
 
         return () => {
           unsubAuth();
           clearTimeout(timer);
         };
       }, []);
+
+      // Real-time listener for current user's approval status & role in Firestore
+      useEffect(() => {
+        if (!db || !currentUser || !currentUser.uid || currentUser.isMasterLogin) return;
+        const unsubProfile = db.collection('users').doc(currentUser.uid).onSnapshot(doc => {
+          if (!doc.exists) return;
+          const live = doc.data();
+          setCurrentUser(prev => {
+            if (!prev || prev.uid !== currentUser.uid) return prev;
+            if (prev.status === live.status && prev.role === live.role && prev.name === live.name) return prev;
+            const merged = { ...prev, ...live };
+            if (typeof AuthService !== 'undefined') AuthService.saveSession(merged);
+            if (live.status && live.status !== 'approved' && prev.status === 'approved') {
+              window.notifyWarning('تم تغيير حالة حسابك على السيرفر. يرجى مراجعة المشرف.');
+            }
+            return merged;
+          });
+        }, err => console.warn('User profile listener error:', err));
+        return () => unsubProfile();
+      }, [currentUser?.uid, currentUser?.isMasterLogin]);
 
       // Pending Servants count listener for Admins
       useEffect(() => {
@@ -17831,7 +17857,7 @@ function App() {
                  console.error('updateData write error:', err);
                  setSyncStatus('error');
                  if (err && (err.code === 'permission-denied' || err.code === 'unauthenticated')) {
-                   window.notifyError('تعذر حفظ تعديل الزيارة: السيرفر رفض الكتابة لانتهاء الجلسة أو نقص الصلاحيات.');
+                   handleCloudAuthRejection();
                  }
                });
           }
@@ -17942,12 +17968,29 @@ function App() {
         syncStatusRef.current = syncStatus;
       }, [syncStatus]);
 
-      useEffect(() => {
-        if (!authLoading && currentUser && auth && !auth.currentUser && !currentUser.isMasterLogin && !authWarnedRef.current) {
-          authWarnedRef.current = true;
-          window.notifyWarning('تنبيه: جلسة المصادقة السحابية غير نشطة حالياً. إذا واجهت رفضاً في الحفظ يرجى تسجيل الخروج ثم الدخول مجدداً.');
+      const handleCloudAuthRejection = (message = 'انتهت جلسة الأمان مع السيرفر أو تم رفض الصلاحية. يرجى تسجيل الدخول مجدداً لضمان حفظ تعديلاتك.') => {
+        window.notifyError(message);
+        if (currentUser && !currentUser.isMasterLogin && auth && !auth.currentUser) {
+          if (typeof AuthService !== 'undefined') AuthService.clearSession();
+          setCurrentUser(null);
         }
-      }, [authLoading, currentUser]);
+      };
+
+      useEffect(() => {
+        if (authSdkChecked && !authLoading && currentUser && auth && !auth.currentUser && !currentUser.isMasterLogin) {
+          if (currentUser.role !== 'admin') {
+            if (typeof AuthService !== 'undefined') AuthService.clearSession();
+            setCurrentUser(null);
+            if (!authWarnedRef.current) {
+              authWarnedRef.current = true;
+              window.notifyWarning('انتهت جلسة الأمان مع السيرفر. يرجى تسجيل الدخول مجدداً قبل البدء في التعديل.');
+            }
+          } else if (!authWarnedRef.current) {
+            authWarnedRef.current = true;
+            window.notifyWarning('تنبيه: جلسة المصادقة السحابية غير نشطة حالياً. إذا واجهت رفضاً في الحفظ يرجى تسجيل الخروج ثم الدخول مجدداً.');
+          }
+        }
+      }, [authSdkChecked, authLoading, currentUser]);
 
       useEffect(() => {
         const handleOnline = () => {
@@ -18129,7 +18172,7 @@ function App() {
           if (err && (err.code === 'permission-denied' || err.code === 'unauthenticated')) {
             markVisitPendingRetry(cleanUpd, reason, activityInfo);
             setSyncStatus('error');
-            window.notifyError('تعذر الحفظ: السيرفر رفض التعديل لعدم توفر الصلاحية أو انتهاء جلسة الدخول. يرجى تسجيل الخروج ثم الدخول مجدداً.');
+            handleCloudAuthRejection('تعذر الحفظ: السيرفر رفض التعديل لعدم توفر الصلاحية أو انتهاء جلسة الدخول. يرجى تسجيل الدخول مجدداً.');
             return { ok: false, error: err };
           }
 
@@ -18157,7 +18200,7 @@ function App() {
             markVisitPendingRetry(cleanUpd, reason, activityInfo);
             setSyncStatus('error');
             if (fallbackErr && (fallbackErr.code === 'permission-denied' || fallbackErr.code === 'unauthenticated')) {
-              window.notifyError('تعذر الحفظ: السيرفر رفض التعديل لعدم توفر الصلاحية أو انتهاء جلسة الدخول.');
+              handleCloudAuthRejection('تعذر الحفظ: السيرفر رفض التعديل لعدم توفر الصلاحية أو انتهاء جلسة الدخول.');
             } else {
               window.notifyError('فشل حفظ التعديلات على السيرفر. يمكنك الضغط على شارة "إعادة المحاولة" في الأعلى بعد التأكد من الإنترنت.');
             }
@@ -18912,7 +18955,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796024540214";
+      const CLIENT_BUILD_ID = "1796028644533";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
