@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796028644533" />
+  <meta name="app-build-id" content="1796029380127" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -10321,6 +10321,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
       const [showImportLegacyModal, setShowImportLegacyModal] = useState(false);
       const [showProjectDictModal, setShowProjectDictModal] = useState(false);
       const [batchPaymentConfig, setBatchPaymentConfig] = useState(null);
+      const [dailySummaryText, setDailySummaryText] = useState(null);
 
       // Project Dictionary (Loaded from visits + user-defined rules)
       const [projectDictionary, setProjectDictionary] = useState(() => buildEffectiveProjectDictionary(allVisits));
@@ -11276,6 +11277,48 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
         }
       };
 
+      // Build Today's Payments Summary for WhatsApp / Quick Reference
+      const handleOpenDailySummary = () => {
+        const now = new Date();
+        const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const todayEntries = [];
+        let totalTodayAmount = 0;
+
+        allExecutedCases.forEach(item => {
+          (item.payments || []).forEach(p => {
+            if (p.paidDate === todayStr) {
+              const amt = parseFloat(p.amount) || 0;
+              totalTodayAmount += amt;
+              todayEntries.push({
+                caseName: item.caseObj.caseName || item.caseObj.beneficiaryName || item.caseObj.name || 'حالة',
+                churchName: item.churchName || '',
+                regionName: item.regionName || '',
+                visitLocation: item.visitLocation || '',
+                amount: amt
+              });
+            }
+          });
+        });
+
+        if (todayEntries.length === 0) {
+          window.notifyWarning('لا توجد دفعات سداد مسجلة بتاريخ اليوم حتى الآن.');
+          return;
+        }
+
+        const lines = [
+          `📋 *ملخص تحصيل الأقساط - تاريخ ${todayStr}*`,
+          `عدد الدفعات: ${todayEntries.length} | الإجمالي: ${formatNumber(totalTodayAmount)} ج.م`,
+          '--------------------------------'
+        ];
+        todayEntries.forEach((entry, idx) => {
+          const place = [entry.churchName, entry.regionName].filter(Boolean).join(' - ');
+          const visitLabel = entry.visitLocation ? ` [${entry.visitLocation}]` : '';
+          lines.push(`${idx + 1}. ${entry.caseName}${place ? ` (${place})` : ''} : ${formatNumber(entry.amount)} ج.م${visitLabel}`);
+        });
+
+        setDailySummaryText(lines.join('\n'));
+      };
+
       // Export Installments Report to Excel
       const handleExportInstallmentsExcel = () => {
         if (typeof XLSX === 'undefined') {
@@ -11345,9 +11388,20 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                 </p>
               </div>
 
-              {/* Actions: Add Legacy Project + Import from Excel + Export */}
-              <div className="grid grid-cols-1 sm:grid-cols-1 gap-2 w-full lg:w-auto">
-                
+              {/* Actions: Daily Summary + Export */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full lg:w-auto">
+                <button
+                  type="button"
+                  onClick={handleOpenDailySummary}
+                  className="bg-blue-700 hover:bg-blue-800 text-white py-2 px-3 rounded-xl shadow-sm flex items-center justify-center gap-2 transition-all text-right"
+                  title="تجهيز ملخص سداد اليوم لإرساله على واتساب كمرجع"
+                >
+                  <span className="text-lg shrink-0">📋</span>
+                  <div className="flex flex-col text-right">
+                    <span className="text-xs font-bold">ملخص سداد اليوم</span>
+                    <span className="text-[10px] text-blue-100 font-medium">نسخ أو إرسال واتساب</span>
+                  </div>
+                </button>
 
                 <button
                   type="button"
@@ -13075,6 +13129,59 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
               onDictionaryUpdated={(newDict) => setProjectDictionary(newDict)}
             />
           )}
+
+          {/* Daily Payment Summary Modal (ملخص سداد اليوم للواتساب) */}
+          {dailySummaryText && (
+            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4" onClick={() => setDailySummaryText(null)}>
+              <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-lg w-full overflow-hidden flex flex-col max-h-[85vh] animate-scale-in" onClick={e => e.stopPropagation()}>
+                <div className="bg-[#002f6c] text-white p-4 flex justify-between items-center">
+                  <div className="flex items-center gap-2">
+                    <span className="text-lg">📋</span>
+                    <h3 className="font-bold text-sm sm:text-base">ملخص سداد اليوم (مرجع سريع)</h3>
+                  </div>
+                  <button type="button" onClick={() => setDailySummaryText(null)} className="text-white/80 hover:text-white p-1">
+                    <X size={20} />
+                  </button>
+                </div>
+                <div className="p-4 flex-1 overflow-y-auto">
+                  <textarea
+                    readOnly
+                    rows={10}
+                    value={dailySummaryText}
+                    className="w-full p-3 rounded-xl border border-gray-300 bg-gray-50 text-xs leading-relaxed text-gray-800 outline-none"
+                  />
+                </div>
+                <div className="p-3 bg-gray-50 border-t border-gray-200 flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDailySummaryText(null)}
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-gray-700 bg-white border border-gray-300 hover:bg-gray-100"
+                  >
+                    إغلاق
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (navigator.clipboard) {
+                        navigator.clipboard.writeText(dailySummaryText).then(() => window.notifySuccess('تم نسخ ملخص سداد اليوم بنجاح!')).catch(() => {});
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#002f6c] hover:bg-[#001f4c]"
+                  >
+                    نسخ النص
+                  </button>
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(dailySummaryText)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700"
+                  >
+                    إرسال عبر واتساب
+                  </a>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       );
     }
@@ -14372,6 +14479,95 @@ const BackupService = (() => {
         }
     };
 
+    // Keep only latest N daily localStorage backup keys so browser storage quota never overflows
+    const pruneLocalBackups = (keepDays = 2) => {
+        try {
+            const keys = [];
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith('anba_karas_backup_')) keys.push(k);
+            }
+            if (keys.length > keepDays) {
+                keys.sort().reverse();
+                keys.slice(keepDays).forEach(oldKey => localStorage.removeItem(oldKey));
+            }
+        } catch (e) {}
+    };
+
+    // Compute backup summary metrics without duplicating case-traversal loops
+    const computeBackupStats = (allVisits = []) => {
+        let totalCases = 0;
+        let totalProjects = 0;
+        const active = (allVisits || []).filter(v => !v.isDeleted);
+        active.forEach(v => {
+            (v.churches || []).forEach(ch => {
+                const casesList = [];
+                if (Array.isArray(ch.servantsGroups) && ch.servantsGroups.length > 0) {
+                    ch.servantsGroups.forEach(sg => (sg.cases || []).forEach(c => casesList.push(c)));
+                } else if (Array.isArray(ch.cases)) {
+                    ch.cases.forEach(c => casesList.push(c));
+                }
+
+                casesList.forEach(c => {
+                    totalCases++;
+                    if (c.status === 'executed' || c.status === 'منفذ') {
+                        totalProjects++;
+                    }
+                });
+            });
+        });
+        return {
+            visitsCount: active.length,
+            casesCount: totalCases,
+            projectsCount: totalProjects
+        };
+    };
+
+    // Save backup payload directly or chunked if JSON exceeds Firestore 1MB doc limit
+    const writeBackupToFirestore = async (dbInstance, docId, basePayload, visitsJson, mergeParent = false) => {
+        const approxBytes = typeof Blob !== 'undefined' ? new Blob([visitsJson]).size : visitsJson.length * 2;
+        const parentRef = dbInstance.collection('backups').doc(docId);
+
+        if (approxBytes < 820000) {
+            const payload = { ...basePayload, isChunked: false, chunkCount: 0, data: visitsJson };
+            await parentRef.set(payload, mergeParent ? { merge: true } : undefined);
+            return;
+        }
+
+        const CHUNK_CHAR_SIZE = 350000;
+        const chunks = [];
+        for (let i = 0; i < visitsJson.length; i += CHUNK_CHAR_SIZE) {
+            chunks.push(visitsJson.slice(i, i + CHUNK_CHAR_SIZE));
+        }
+
+        for (let i = 0; i < chunks.length; i++) {
+            await parentRef.collection('chunks').doc(String(i)).set({ index: i, chunk: chunks[i] });
+        }
+
+        const metaPayload = {
+            ...basePayload,
+            isChunked: true,
+            chunkCount: chunks.length,
+            data: ''
+        };
+        await parentRef.set(metaPayload, mergeParent ? { merge: true } : undefined);
+    };
+
+    // Read and parse visits array from either direct or chunked backup
+    const readBackupData = async (dbInstance, backup) => {
+        if (!backup) return [];
+        if (!backup.isChunked) {
+            return JSON.parse(backup.data || '[]');
+        }
+        if (!dbInstance) throw new Error('Database unavailable to read chunked backup');
+        const snap = await dbInstance.collection('backups').doc(backup.id).collection('chunks').get();
+        const parts = snap.docs
+            .map(d => d.data())
+            .sort((a, b) => (a.index || 0) - (b.index || 0))
+            .map(d => d.chunk || '');
+        return JSON.parse(parts.join('') || '[]');
+    };
+
     // Perform actual save/update of today's backup
     const commitTodayBackup = async (dbInstance, allVisits) => {
         if (!dbInstance || !allVisits || allVisits.length === 0) return;
@@ -14379,29 +14575,12 @@ const BackupService = (() => {
         const docId = `backup_${todayStr}`;
 
         try {
-            // Count metrics
-            let totalCases = 0;
-            let totalProjects = 0;
-            allVisits.filter(v => !v.isDeleted).forEach(v => {
-                (v.churches || []).forEach(ch => {
-                    const casesList = [];
-                    if (Array.isArray(ch.servantsGroups) && ch.servantsGroups.length > 0) {
-                        ch.servantsGroups.forEach(sg => (sg.cases || []).forEach(c => casesList.push(c)));
-                    } else if (Array.isArray(ch.cases)) {
-                        ch.cases.forEach(c => casesList.push(c));
-                    }
+            const stats = computeBackupStats(allVisits);
+            const visitsJson = JSON.stringify(allVisits);
 
-                    casesList.forEach(c => {
-                        totalCases++;
-                        if (c.status === 'executed' || c.status === 'منفذ') {
-                            totalProjects++;
-                        }
-                    });
-                });
-            });
-
-            // 1. Save to local cache first
+            // 1. Save to local cache first (keep only last 2 days to protect browser quota)
             try {
+                pruneLocalBackups(1);
                 localStorage.setItem(`anba_karas_backup_${todayStr}`, JSON.stringify({
                     date: todayStr,
                     updatedAt: Date.now(),
@@ -14411,18 +14590,17 @@ const BackupService = (() => {
                 console.warn('Local backup caching error:', e);
             }
 
-            // 2. Save/Update in Firestore under 'backups' collection
-            const backupPayload = {
+            // 2. Save/Update in Firestore under 'backups' collection (auto-chunked if large)
+            const basePayload = {
                 date: todayStr,
                 updatedAt: Date.now(),
                 formattedDate: new Date().toLocaleDateString('ar-EG', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }),
-                visitsCount: allVisits.filter(v => !v.isDeleted).length,
-                casesCount: totalCases,
-                projectsCount: totalProjects,
-                data: JSON.stringify(allVisits)
+                visitsCount: stats.visitsCount,
+                casesCount: stats.casesCount,
+                projectsCount: stats.projectsCount
             };
 
-            await dbInstance.collection('backups').doc(docId).set(backupPayload, { merge: true });
+            await writeBackupToFirestore(dbInstance, docId, basePayload, visitsJson, true);
             console.log(`[BackupService] Today's backup successfully updated: ${docId}`);
 
             // 3. Keep only latest 30 backups in Firestore
@@ -14461,8 +14639,8 @@ const BackupService = (() => {
         }
     };
 
-    // Debounced trigger called whenever ANY edit happens
-    const notifyDataChanged = (dbInstance, allVisits) => {
+    // Debounced trigger called whenever ANY edit happens (accepts array or getter for freshest snapshot)
+    const notifyDataChanged = (dbInstance, visitsOrGetter) => {
         hasEditsToday = true;
         try {
             localStorage.setItem('anba_karas_has_edits_' + getTodayDateStr(), 'true');
@@ -14471,7 +14649,8 @@ const BackupService = (() => {
         // Debounce: update backup 5 seconds after edits stop
         if (backupTimer) clearTimeout(backupTimer);
         backupTimer = setTimeout(() => {
-            commitTodayBackup(dbInstance, allVisits);
+            const latestVisits = typeof visitsOrGetter === 'function' ? visitsOrGetter() : visitsOrGetter;
+            commitTodayBackup(dbInstance, latestVisits);
         }, 5000);
     };
 
@@ -14481,40 +14660,22 @@ const BackupService = (() => {
         const timeStr = new Date().toTimeString().split(' ')[0].replace(/:/g, '-');
         const docId = `backup_${todayStr}_${timeStr}`;
 
-        let totalCases = 0;
-        let totalProjects = 0;
-        (allVisits || []).filter(v => !v.isDeleted).forEach(v => {
-            (v.churches || []).forEach(ch => {
-                const casesList = [];
-                if (Array.isArray(ch.servantsGroups) && ch.servantsGroups.length > 0) {
-                    ch.servantsGroups.forEach(sg => (sg.cases || []).forEach(c => casesList.push(c)));
-                } else if (Array.isArray(ch.cases)) {
-                    ch.cases.forEach(c => casesList.push(c));
-                }
+        const stats = computeBackupStats(allVisits);
+        const visitsJson = JSON.stringify(allVisits || []);
 
-                casesList.forEach(c => {
-                    totalCases++;
-                    if (c.status === 'executed' || c.status === 'منفذ') {
-                        totalProjects++;
-                    }
-                });
-            });
-        });
-
-        const backupPayload = {
+        const basePayload = {
             date: todayStr,
             time: timeStr,
             label,
             updatedAt: Date.now(),
             formattedDate: new Date().toLocaleString('ar-EG'),
-            visitsCount: (allVisits || []).filter(v => !v.isDeleted).length,
-            casesCount: totalCases,
-            projectsCount: totalProjects,
-            data: JSON.stringify(allVisits)
+            visitsCount: stats.visitsCount,
+            casesCount: stats.casesCount,
+            projectsCount: stats.projectsCount
         };
 
         if (dbInstance) {
-            await dbInstance.collection('backups').doc(docId).set(backupPayload);
+            await writeBackupToFirestore(dbInstance, docId, basePayload, visitsJson, false);
             await pruneOldBackups(dbInstance);
         }
         return docId;
@@ -14528,7 +14689,8 @@ const BackupService = (() => {
         commitTodayBackup,
         notifyDataChanged,
         createManualSnapshot,
-        pruneOldBackups
+        pruneOldBackups,
+        readBackupData
     };
 })();
 
@@ -15226,25 +15388,38 @@ function BackupVersionsModal({ isOpen, onClose, allVisits, onRestoreSuccess }) {
         BackupService.downloadExcelBackup(allVisits, `نسخة_كاملة_${BackupService.getTodayDateStr()}.xlsx`);
     };
 
-    const handleDownloadBackupExcel = (backup) => {
+    const writeVisitsInBatches = async (visitsList, normalizeId = false) => {
+        const CHUNK_SIZE = 400;
+        for (let i = 0; i < visitsList.length; i += CHUNK_SIZE) {
+            const batch = db.batch();
+            visitsList.slice(i, i + CHUNK_SIZE).forEach(v => {
+                const docId = normalizeId ? (v.id || v.visitId || uuidv4()) : (v.id || v.visitId);
+                const ref = db.collection('visits').doc(docId);
+                batch.set(ref, normalizeId ? { ...v, id: docId } : v);
+            });
+            await batch.commit();
+        }
+    };
+
+    const handleDownloadBackupExcel = async (backup) => {
         try {
-            const parsed = JSON.parse(backup.data || '[]');
+            const parsed = await BackupService.readBackupData(db, backup);
             BackupService.downloadExcelBackup(parsed, `نسخة_${backup.date || backup.id}.xlsx`);
         } catch (e) {
             window.notifyError('تعذر تجهيز ملف الإكسيل لهذه النسخة.');
         }
     };
 
-    const handleDownloadBackupJson = (backup) => {
+    const handleDownloadBackupJson = async (backup) => {
         try {
-            const parsed = JSON.parse(backup.data || '[]');
+            const parsed = await BackupService.readBackupData(db, backup);
             BackupService.downloadJsonBackup(parsed, `backup_${backup.date || backup.id}.json`);
         } catch (e) {
             window.notifyError('تعذر تنزيل ملف النسخة.');
         }
     };
 
-    const handleRestoreBackup = (backup) => {
+    const handleRestoreBackup = async (backup) => {
         if (isReadOnly) {
             window.notifyWarning('أنت في وضع المشاهدة فقط.');
             return;
@@ -15252,7 +15427,7 @@ function BackupVersionsModal({ isOpen, onClose, allVisits, onRestoreSuccess }) {
 
         let parsedData = [];
         try {
-            parsedData = JSON.parse(backup.data || '[]');
+            parsedData = await BackupService.readBackupData(db, backup);
         } catch (e) {
             window.notifyError('الملف تالف ولا يمكن قراءته.');
             return;
@@ -15270,13 +15445,8 @@ function BackupVersionsModal({ isOpen, onClose, allVisits, onRestoreSuccess }) {
                     // 1. Create a safety snapshot of current state
                     await BackupService.createManualSnapshot(db, allVisits, 'نسخة أمان تلقائية قبل الاسترجاع');
 
-                    // 2. Restore each visit to Firestore
-                    const batch = db.batch();
-                    parsedData.forEach(v => {
-                        const ref = db.collection('visits').doc(v.id || v.visitId);
-                        batch.set(ref, v);
-                    });
-                    await batch.commit();
+                    // 2. Restore each visit to Firestore in safe batches
+                    await writeVisitsInBatches(parsedData, false);
 
                     window.notifySuccess('تم استرجاع النسخة بنجاح تام وسيعاد تحميل البيانات!');
                     if (onRestoreSuccess) onRestoreSuccess(parsedData);
@@ -15317,13 +15487,7 @@ function BackupVersionsModal({ isOpen, onClose, allVisits, onRestoreSuccess }) {
                         setIsRestoring(true);
                         try {
                             await BackupService.createManualSnapshot(db, allVisits, 'نسخة أمان قبل استيراد خارجي');
-                            const batch = db.batch();
-                            parsed.forEach(v => {
-                                const id = v.id || v.visitId || uuidv4();
-                                const ref = db.collection('visits').doc(id);
-                                batch.set(ref, { ...v, id });
-                            });
-                            await batch.commit();
+                            await writeVisitsInBatches(parsed, true);
                             window.notifySuccess('تم استيراد الملف بنجاح!');
                             if (onRestoreSuccess) onRestoreSuccess(parsed);
                             onClose();
@@ -15358,6 +15522,12 @@ function BackupVersionsModal({ isOpen, onClose, allVisits, onRestoreSuccess }) {
             onConfirm: async () => {
                 try {
                     if (db) {
+                        if (backup.isChunked) {
+                            const chunkSnap = await db.collection('backups').doc(backup.id).collection('chunks').get();
+                            for (const cDoc of chunkSnap.docs) {
+                                await cDoc.ref.delete();
+                            }
+                        }
                         await db.collection('backups').doc(backup.id).delete();
                     }
                     // Also clear local storage if matching
@@ -17850,7 +18020,7 @@ function App() {
                .then(() => {
                  setSyncStatus('synced');
                  if (typeof BackupService !== 'undefined') {
-                   BackupService.notifyDataChanged(db, allVisitsRef.current);
+                   BackupService.notifyDataChanged(db, () => allVisitsRef.current);
                  }
                })
                .catch((err) => {
@@ -17960,9 +18130,43 @@ function App() {
       // Online/Offline, Unsaved-Sync Guard & Global Search Ctrl+K listeners
       const pendingRetriesRef = useRef({});
       const [pendingRetryCount, setPendingRetryCount] = useState(0);
+      const [showPendingModal, setShowPendingModal] = useState(false);
       const syncStatusRef = useRef(syncStatus);
       const sizeWarnedVisitsRef = useRef(new Set());
       const authWarnedRef = useRef(false);
+
+      const getPendingStorageKey = (uid) => `anba_karas_pending_retries_${uid || 'default'}`;
+
+      const persistPendingRetries = (uidOverride = null) => {
+        try {
+          const uid = uidOverride || currentUser?.uid || (typeof AuthService !== 'undefined' ? AuthService.getSavedSession()?.uid : null);
+          const key = getPendingStorageKey(uid);
+          const entries = Object.keys(pendingRetriesRef.current || {});
+          if (entries.length === 0) {
+            localStorage.removeItem(key);
+          } else {
+            localStorage.setItem(key, JSON.stringify(pendingRetriesRef.current));
+          }
+        } catch (e) {
+          console.warn('Could not persist pending retries:', e);
+        }
+      };
+
+      useEffect(() => {
+        try {
+          const key = getPendingStorageKey(currentUser?.uid);
+          const raw = localStorage.getItem(key);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+              pendingRetriesRef.current = { ...parsed, ...pendingRetriesRef.current };
+              const count = Object.keys(pendingRetriesRef.current).length;
+              setPendingRetryCount(count);
+              setSyncStatus('error');
+            }
+          }
+        } catch (e) {}
+      }, [currentUser?.uid]);
 
       useEffect(() => {
         syncStatusRef.current = syncStatus;
@@ -18044,14 +18248,33 @@ function App() {
 
       const markVisitPendingRetry = (upd, reason, activityInfo) => {
         if (!upd || !upd.id) return;
-        pendingRetriesRef.current[upd.id] = { upd, reason, activityInfo };
+        pendingRetriesRef.current[upd.id] = { upd, reason, activityInfo, savedAt: Date.now() };
         setPendingRetryCount(Object.keys(pendingRetriesRef.current).length);
+        persistPendingRetries();
       };
 
       const clearVisitPendingRetry = (visitId) => {
         if (!visitId || !pendingRetriesRef.current[visitId]) return;
         delete pendingRetriesRef.current[visitId];
         setPendingRetryCount(Object.keys(pendingRetriesRef.current).length);
+        persistPendingRetries();
+      };
+
+      const discardPendingRetry = (visitId) => {
+        window.showConfirm({
+          title: 'تجاهل التعديل المعلق',
+          message: 'هل أنت متأكد من إزالة هذا التعديل المعلق من قائمة المحاولة؟ لن يتم رفعه للسيرفر.',
+          confirmText: 'نعم، إزالة',
+          cancelText: 'تراجع',
+          isDangerous: true,
+          onConfirm: () => {
+            clearVisitPendingRetry(visitId);
+            if (Object.keys(pendingRetriesRef.current).length === 0) {
+              setSyncStatus('synced');
+              setShowPendingModal(false);
+            }
+          }
+        });
       };
 
       const retryPendingUpdates = async () => {
@@ -18116,7 +18339,7 @@ function App() {
               }
               recordAudit();
               if (typeof BackupService !== 'undefined') {
-                BackupService.notifyDataChanged(db, allVisitsRef.current);
+                BackupService.notifyDataChanged(db, () => allVisitsRef.current);
               }
             })
             .catch((err) => {
@@ -18412,6 +18635,32 @@ function App() {
                </div>
             </div>
           </nav>
+
+          {/* PENDING UN-SYNCED UPDATES BANNER */}
+          {!isReadOnly && pendingRetryCount > 0 && (
+            <div className="bg-amber-50 border-b-2 border-amber-400 text-amber-950 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-bold">
+                <span className="text-base">⚠️</span>
+                <span>لديك ({formatNumber(pendingRetryCount)}) تعديل أو سداد معلّق لم يُرفع للسيرفر بعد.</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPendingModal(true)}
+                  className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-bold transition-colors"
+                >
+                  عرض التفاصيل
+                </button>
+                <button
+                  type="button"
+                  onClick={retryPendingUpdates}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm transition-colors"
+                >
+                  رفع المعلقات الآن
+                </button>
+              </div>
+            </div>
+          )}
 
           
           {/* 1. NOTIFICATION BANNER WHEN SOMEONE ENTERS THE APP */}
@@ -18843,6 +19092,67 @@ function App() {
            {showExportModal && exportVisitData && (
                  <ExportModal visit={exportVisitData} onClose={() => setShowExportModal(false)} />
              )}
+           {showPendingModal && (
+             <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-fade-in" onClick={() => setShowPendingModal(false)}>
+               <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-amber-200 overflow-hidden flex flex-col max-h-[85vh]" onClick={e => e.stopPropagation()}>
+                 <div className="bg-amber-600 text-white p-4 flex justify-between items-center">
+                   <div className="flex items-center gap-2">
+                     <span className="text-lg">⚠️</span>
+                     <h3 className="font-bold text-sm sm:text-base">تعديلات وسداد معلّقة بانتظار الرفع ({formatNumber(pendingRetryCount)})</h3>
+                   </div>
+                   <button type="button" onClick={() => setShowPendingModal(false)} className="text-white/80 hover:text-white p-1">
+                     <X size={20} />
+                   </button>
+                 </div>
+                 <div className="p-4 overflow-y-auto space-y-2.5 flex-1">
+                   {Object.values(pendingRetriesRef.current || {}).length === 0 ? (
+                     <div className="text-center text-xs text-gray-500 py-6">لا توجد تعديلات معلقة حالياً.</div>
+                   ) : (
+                     Object.values(pendingRetriesRef.current || {}).map((item) => (
+                       <div key={item.upd?.id} className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 flex items-start justify-between gap-3">
+                         <div className="text-xs space-y-1">
+                           <div className="font-bold text-gray-900">
+                             🏛️ {item.upd?.location || 'زيارة'} {item.upd?.date ? `(${item.upd.date})` : ''}
+                           </div>
+                           {item.activityInfo?.details && (
+                             <div className="text-gray-700 leading-relaxed">{item.activityInfo.details}</div>
+                           )}
+                           {item.savedAt && (
+                             <div className="text-[11px] text-gray-500">
+                               وقت التسجيل: {new Date(item.savedAt).toLocaleString('ar-EG')}
+                             </div>
+                           )}
+                         </div>
+                         <button
+                           type="button"
+                           onClick={() => discardPendingRetry(item.upd?.id)}
+                           className="text-[11px] text-rose-600 hover:text-rose-800 font-bold shrink-0 px-2 py-1 rounded hover:bg-rose-50"
+                         >
+                           تجاهل
+                         </button>
+                       </div>
+                     ))
+                   )}
+                 </div>
+                 <div className="p-3 bg-gray-50 border-t border-gray-200 flex justify-end gap-2">
+                   <button
+                     type="button"
+                     onClick={() => setShowPendingModal(false)}
+                     className="px-4 py-2 rounded-xl text-xs font-bold text-gray-700 bg-white border border-gray-300 hover:bg-gray-100"
+                   >
+                     إغلاق
+                   </button>
+                   <button
+                     type="button"
+                     onClick={async () => { await retryPendingUpdates(); if (Object.keys(pendingRetriesRef.current || {}).length === 0) setShowPendingModal(false); }}
+                     className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm"
+                   >
+                     رفع المعلقات الآن
+                   </button>
+                 </div>
+               </div>
+             </div>
+           )}
            {showBackupModal && (
                  <BackupVersionsModal 
                    isOpen={showBackupModal} 
@@ -18955,7 +19265,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796028644533";
+      const CLIENT_BUILD_ID = "1796029380127";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
