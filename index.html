@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1793179898610" />
+  <meta name="app-build-id" content="1796023230752" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -5970,22 +5970,26 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const [exemptionNotes, setExemptionNotes] = useState(caseObj.exemptionNotes || '');
       const [exemptedDate, setExemptedDate] = useState(() => caseObj.exemptedAt || new Date().toISOString().split('T')[0]);
 
-      const handleConfirmExemption = (e) => {
+      const handleConfirmExemption = async (e) => {
         if (e) e.preventDefault();
         if (!exemptionReason) {
           window.notifyWarning('يرجى اختيار سبب الإعفاء.');
           return;
         }
         const rem = Math.max(0, totalAmount - totalPaid);
-        onSavePayments(payments, {
+        const res = await onSavePayments(payments, {
           isExempted: true,
           exemptionReason,
           exemptionNotes: exemptionNotes.trim(),
           exemptedAt: exemptedDate || new Date().toISOString().split('T')[0],
           exemptedAmount: rem
         });
-        setShowExemptionDialog(false);
-        window.notifySuccess('تم بنجاح تسجيل إعفاء الحالة وإسقاط باقي الأقساط.');
+        if (res && res.ok) {
+          setShowExemptionDialog(false);
+          if (!res.offline) {
+            window.notifySuccess('تم بنجاح تسجيل إعفاء الحالة وإسقاط باقي الأقساط.');
+          }
+        }
       };
 
       const handleCancelExemption = () => {
@@ -5994,15 +5998,17 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           message: 'هل أنت متأكد من إلغاء الإعفاء واستئناف مطالبة الحالة بسداد باقي الأقساط؟',
           confirmText: 'نعم، إلغاء الإعفاء واستئناف السداد',
           cancelText: 'تراجع',
-          onConfirm: () => {
-            onSavePayments(payments, {
+          onConfirm: async () => {
+            const res = await onSavePayments(payments, {
               isExempted: false,
               exemptionReason: '',
               exemptionNotes: '',
               exemptedAt: '',
               exemptedAmount: 0
             });
-            window.notifySuccess('تم إلغاء الإعفاء واستئناف السداد بنجاح.');
+            if (res && res.ok && !res.offline) {
+              window.notifySuccess('تم إلغاء الإعفاء واستئناف السداد بنجاح.');
+            }
           }
         });
       };
@@ -6019,17 +6025,21 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const [isEditingFirstDate, setIsEditingFirstDate] = useState(false);
       const [tempFirstDate, setTempFirstDate] = useState(caseObj.firstInstallmentDate || '');
 
-      const handleSaveFirstDate = () => {
+      const handleSaveFirstDate = async () => {
         if (!tempFirstDate) {
           window.notifyWarning('يرجى اختيار تاريخ صحيح.');
           return;
         }
-        onSavePayments(undefined, { firstInstallmentDate: tempFirstDate });
-        setIsEditingFirstDate(false);
-        window.notifySuccess('تم تحديث موعد استحقاق أول قسط للحالة بنجاح.');
+        const res = await onSavePayments(undefined, { firstInstallmentDate: tempFirstDate });
+        if (res && res.ok) {
+          setIsEditingFirstDate(false);
+          if (!res.offline) {
+            window.notifySuccess('تم تحديث موعد استحقاق أول قسط للحالة بنجاح.');
+          }
+        }
       };
 
-      const handleAddPayment = (e) => {
+      const handleAddPayment = async (e) => {
         e.preventDefault();
         const amt = parseFloat(newAmount);
         if (!amt || amt <= 0) {
@@ -6045,15 +6055,19 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         };
 
         const updatedPayments = [...payments, newPayment];
-        onSavePayments(updatedPayments);
-        window.notifySuccess(`تم بنجاح تسجيل دفعة سداد بمبلغ ${formatNumber(amt)} ج.م`);
-        setNewNotes('');
-        setNewPaidDate(new Date().toISOString().split('T')[0]);
-        const newRem = Math.max(0, remainingAmount - amt);
-        if (newRem > 0 && monthlyAmount > 0) {
-          setNewAmount(Math.min(monthlyAmount, newRem));
-        } else {
-          setNewAmount('');
+        const res = await onSavePayments(updatedPayments);
+        if (res && res.ok) {
+          if (!res.offline) {
+            window.notifySuccess(`تم بنجاح تسجيل دفعة سداد بمبلغ ${formatNumber(amt)} ج.م`);
+          }
+          setNewNotes('');
+          setNewPaidDate(new Date().toISOString().split('T')[0]);
+          const newRem = Math.max(0, remainingAmount - amt);
+          if (newRem > 0 && monthlyAmount > 0) {
+            setNewAmount(Math.min(monthlyAmount, newRem));
+          } else {
+            setNewAmount('');
+          }
         }
       };
 
@@ -6070,7 +6084,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         setEditNotes(p.notes || '');
       };
 
-      const handleSaveEditedPayment = () => {
+      const handleSaveEditedPayment = async () => {
         const amt = parseFloat(editAmount);
         if (!amt || amt <= 0) {
           window.notifyWarning('يرجى إدخال مبلغ صحيح.');
@@ -6087,9 +6101,13 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           }
           return p;
         });
-        onSavePayments(updatedPayments);
-        window.notifySuccess('تم تعديل بيانات دفعة السداد بنجاح!');
-        setEditingPaymentId(null);
+        const res = await onSavePayments(updatedPayments);
+        if (res && res.ok) {
+          if (!res.offline) {
+            window.notifySuccess('تم تعديل بيانات دفعة السداد بنجاح!');
+          }
+          setEditingPaymentId(null);
+        }
       };
 
       const cancelEditingPayment = () => {
@@ -6103,10 +6121,12 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           confirmText: 'نعم، حذف الدفعة',
           cancelText: 'إلغاء',
           isDangerous: true,
-          onConfirm: () => {
+          onConfirm: async () => {
             const updatedPayments = payments.filter(p => p.id !== paymentId);
-            onSavePayments(updatedPayments);
-            window.notifySuccess('تم حذف الدفعة المسجلة بنجاح.');
+            const res = await onSavePayments(updatedPayments);
+            if (res && res.ok && !res.offline) {
+              window.notifySuccess('تم حذف الدفعة المسجلة بنجاح.');
+            }
           }
         });
       };
@@ -10709,11 +10729,11 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
       const [editingVisitInfo, setEditingVisitInfo] = useState(null);
 
       // Handle updating payments from InstallmentModal
-      const handleSavePayments = (updatedPayments, caseMeta = {}) => {
-        if (!activeModalCaseInfo) return;
+      const handleSavePayments = async (updatedPayments, caseMeta = {}) => {
+        if (!activeModalCaseInfo) return { ok: false };
         const { visitId, churchId, groupId, caseObj } = activeModalCaseInfo;
         const targetVisit = activeVisits.find(v => v.id === visitId);
-        if (!targetVisit) return;
+        if (!targetVisit) return { ok: false };
 
         const updatedChurches = (targetVisit.churches || []).map(ch => ch.id === churchId ? {
           ...ch,
@@ -10728,17 +10748,32 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
         } : ch);
 
         const updatedVisit = { ...targetVisit, churches: updatedChurches };
-        onUpdateVisit(updatedVisit);
+        const caseLabel = caseObj.caseName || caseObj.beneficiaryName || caseObj.name || 'حالة';
+        const visitLabel = targetVisit.location || targetVisit.date || visitId;
+        const activityInfo = updatedPayments !== undefined
+          ? {
+              action: 'تحديث أقساط حالة',
+              details: `حفظ سجل دفعات الحالة (${caseLabel}) في زيارة (${visitLabel}) - إجمالي الدفعات: ${updatedPayments.length}.`
+            }
+          : {
+              action: 'تحديث بيانات قسط/إعفاء حالة',
+              details: `تحديث موعد أول قسط أو حالة الإعفاء للحالة (${caseLabel}) في زيارة (${visitLabel}).`
+            };
 
-        // Update local modal object
-        setActiveModalCaseInfo(prev => ({
+        const res = await onUpdateVisit(updatedVisit, activityInfo);
+        if (!res || !res.ok) return res || { ok: false };
+
+        // Update local modal object only after save succeeds or queues offline
+        setActiveModalCaseInfo(prev => prev ? ({
           ...prev,
           caseObj: {
             ...prev.caseObj,
             payments: updatedPayments !== undefined ? updatedPayments : prev.caseObj.payments,
             ...caseMeta
           }
-        }));
+        }) : null);
+
+        return res;
       };
 
       // Handle permanently deleting a case from installments / visit
@@ -10756,7 +10791,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
           confirmText: 'نعم، احذف الحالة',
           cancelText: 'إلغاء وتراجع',
           isDangerous: true,
-          onConfirm: () => {
+          onConfirm: async () => {
             const updatedChurches = (targetVisit.churches || []).map(ch => ch.id === churchId ? {
               ...ch,
               servantsGroups: (ch.servantsGroups || []).map(sg => sg.id === groupId ? {
@@ -10766,17 +10801,24 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
             } : ch);
 
             const updatedVisit = { ...targetVisit, churches: updatedChurches };
-            onUpdateVisit(updatedVisit);
-            if (activeModalCaseInfo && activeModalCaseInfo.caseObj.id === caseObj.id) {
-              setActiveModalCaseInfo(null);
+            const res = await onUpdateVisit(updatedVisit, {
+              action: 'حذف حالة من الأقساط',
+              details: `حذف الحالة (${displayName}) من زيارة (${targetVisit.location || targetVisit.date || visitId}).`
+            });
+            if (res && res.ok) {
+              if (activeModalCaseInfo && activeModalCaseInfo.caseObj.id === caseObj.id) {
+                setActiveModalCaseInfo(null);
+              }
+              if (!res.offline) {
+                window.notifySuccess(`تم حذف حالة "${displayName}" بنجاح.`);
+              }
             }
-            window.notifySuccess(`تم حذف حالة "${displayName}" بنجاح.`);
           }
         });
       };
 
       // Handle saving edited case details
-      const handleSaveEditedCase = (e) => {
+      const handleSaveEditedCase = async (e) => {
         e.preventDefault();
         if (!editingCaseInfo) return;
         const { visitId, churchId, groupId, caseObj, formValues } = editingCaseInfo;
@@ -10815,9 +10857,16 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
         } : ch);
 
         const updatedVisit = { ...targetVisit, churches: updatedChurches };
-        onUpdateVisit(updatedVisit);
-        setEditingCaseInfo(null);
-        window.notifySuccess('تم تحديث بيانات الحالة بنجاح.');
+        const res = await onUpdateVisit(updatedVisit, {
+          action: 'تعديل بيانات وقيم حالة',
+          details: `تعديل قيم أو بيانات الحالة (${formValues.caseName.trim()}) إلى قيمة مشروع (${val}) وقسط (${inst}) في زيارة (${targetVisit.location || targetVisit.date || visitId}).`
+        });
+        if (res && res.ok) {
+          setEditingCaseInfo(null);
+          if (!res.offline) {
+            window.notifySuccess('تم تحديث بيانات الحالة بنجاح.');
+          }
+        }
       };
 
       // Open edit visit modal (supports scope: 'all', 'region', 'church', 'custom_churches', 'custom_regions')
@@ -10884,7 +10933,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
       };
 
       // Save visit edits
-      const handleSaveVisitEdits = (e) => {
+      const handleSaveVisitEdits = async (e) => {
         if (e) e.preventDefault();
         if (!editingVisitInfo) return;
 
@@ -10963,8 +11012,6 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
           churches: updatedChurches
         };
 
-        onUpdateVisit(updatedVisit);
-        setEditingVisitInfo(null);
         const scopeMsg = scope === 'custom_churches'
           ? 'لكل كنيسة بشكل مستقل'
           : scope === 'custom_regions'
@@ -10974,7 +11021,17 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
               : scope === 'church' 
                 ? `لكنيسة (${editingVisitInfo.selectedChurchName})` 
                 : 'للنزلة بالكامل';
-        window.notifySuccess(`تم تحديث تاريخ الأقساط والبيانات بنجاح ${scopeMsg}.`);
+
+        const res = await onUpdateVisit(updatedVisit, {
+          action: 'تعديل مواعيد أقساط نزلة',
+          details: `تعديل بيانات وتواريخ أقساط زيارة (${editingVisitInfo.location.trim()}) ${scopeMsg}.`
+        });
+        if (res && res.ok) {
+          setEditingVisitInfo(null);
+          if (!res.offline) {
+            window.notifySuccess(`تم تحديث تاريخ الأقساط والبيانات بنجاح ${scopeMsg}.`);
+          }
+        }
       };
 
       // Open edit case modal
@@ -11022,7 +11079,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
       };
 
       // Execute batch payment across target visit(s)
-      const handleExecuteBatchPayment = (paidDate, notes, selectedCaseIds) => {
+      const handleExecuteBatchPayment = async (paidDate, notes, selectedCaseIds) => {
         if (!batchPaymentConfig) return;
         const { targetCases } = batchPaymentConfig;
         const selectedSet = new Set(selectedCaseIds);
@@ -11042,10 +11099,12 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
 
         let totalPaidCasesCount = 0;
         let totalPaidAmount = 0;
+        let allOk = true;
+        let anyOffline = false;
 
-        Object.entries(casesByVisit).forEach(([vId, caseIdsList]) => {
+        for (const [vId, caseIdsList] of Object.entries(casesByVisit)) {
           const targetVisit = activeVisits.find(v => v.id === vId);
-          if (!targetVisit) return;
+          if (!targetVisit) continue;
           const vCaseSet = new Set(caseIdsList);
 
           const updatedChurches = (targetVisit.churches || []).map(ch => ({
@@ -11085,11 +11144,23 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
           }));
 
           const updatedVisit = { ...targetVisit, churches: updatedChurches };
-          onUpdateVisit(updatedVisit);
-        });
+          const res = await onUpdateVisit(updatedVisit, {
+            action: 'سداد مجمع للأقساط',
+            details: `سداد مجمع لعدد (${caseIdsList.length}) حالة في زيارة (${targetVisit.location || targetVisit.date || vId}).`
+          });
+          if (!res || !res.ok) {
+            allOk = false;
+            break;
+          }
+          if (res.offline) anyOffline = true;
+        }
 
-        setBatchPaymentConfig(null);
-        window.notifySuccess(`تم تسجيل سداد القسط بنجاح لعدد (${totalPaidCasesCount}) حالة بإجمالي ${formatNumber(totalPaidAmount)} ج.م.`);
+        if (allOk) {
+          setBatchPaymentConfig(null);
+          if (!anyOffline) {
+            window.notifySuccess(`تم تسجيل سداد القسط بنجاح لعدد (${totalPaidCasesCount}) حالة بإجمالي ${formatNumber(totalPaidAmount)} ج.م.`);
+          }
+        }
       };
 
       // Export Installments Report to Excel
@@ -17392,6 +17463,7 @@ function App() {
             list.push({ id: doc.id, ...doc.data() });
           });
           list.sort((a, b) => b.createdAt - a.createdAt);
+          allVisitsRef.current = list;
           setAllVisits(list);
           try {
             localStorage.setItem('anba_karas_visits_cache', JSON.stringify(list));
@@ -17437,6 +17509,164 @@ function App() {
         return () => unsubscribe();
       }, []);
 
+      const allVisitsRef = useRef(allVisits);
+      useEffect(() => {
+        allVisitsRef.current = allVisits;
+      }, [allVisits]);
+
+      // Remove undefined properties recursively before sending documents to Firestore
+      const stripUndefinedDeep = (val) => {
+        if (val === undefined) return null;
+        if (val === null || typeof val !== 'object') return val;
+        if (Array.isArray(val)) {
+          return val.map(item => item === undefined ? null : stripUndefinedDeep(item));
+        }
+        const out = {};
+        Object.keys(val).forEach(k => {
+          const v = val[k];
+          if (v !== undefined) {
+            out[k] = stripUndefinedDeep(v);
+          }
+        });
+        return out;
+      };
+
+      // Merge payments array when two users modified payments concurrently relative to base
+      const mergePaymentsConcurrent = (freshPayments = [], updPayments = [], basePayments = []) => {
+        const baseMap = new Map((basePayments || []).map(p => [p.id, p]));
+        const freshMap = new Map((freshPayments || []).map(p => [p.id, p]));
+        const updMap = new Map((updPayments || []).map(p => [p.id, p]));
+
+        const updAdded = (updPayments || []).filter(p => !baseMap.has(p.id));
+        const freshAdded = (freshPayments || []).filter(p => !baseMap.has(p.id));
+
+        // If upd deleted or modified existing payments and fresh didn't add anything, prefer upd + freshAdded
+        const result = [];
+        const seen = new Set();
+
+        (freshPayments || []).forEach(fp => {
+          if (updMap.has(fp.id)) {
+            result.push(updMap.get(fp.id));
+            seen.add(fp.id);
+          } else if (!baseMap.has(fp.id)) {
+            // Newly added by another user
+            result.push(fp);
+            seen.add(fp.id);
+          }
+          // If it was in baseMap and missing in updMap, this user deleted it -> omit
+        });
+
+        updAdded.forEach(up => {
+          if (!seen.has(up.id)) {
+            result.push(up);
+            seen.add(up.id);
+          }
+        });
+
+        // Also ensure any freshAdded not yet included are present
+        freshAdded.forEach(fp => {
+          if (!seen.has(fp.id)) {
+            result.push(fp);
+            seen.add(fp.id);
+          }
+        });
+
+        return result;
+      };
+
+      // Merge churches/groups/cases against fresh server state using base snapshot diff
+      const mergeVisitChurches = (fresh, upd, base = null) => {
+        if (!Array.isArray(fresh.churches) || !Array.isArray(upd.churches)) {
+          return upd.churches || fresh.churches || [];
+        }
+
+        const baseChurches = Array.isArray(base?.churches) ? base.churches : [];
+        const mergedChurches = upd.churches.map(updCh => {
+          const freshCh = fresh.churches.find(c => c.id === updCh.id);
+          if (!freshCh) return updCh;
+          const baseCh = baseChurches.find(c => c.id === updCh.id);
+
+          const baseGroups = Array.isArray(baseCh?.servantsGroups) ? baseCh.servantsGroups : [];
+          const mergedGroups = (updCh.servantsGroups || []).map(updGrp => {
+            const freshGrp = (freshCh.servantsGroups || []).find(g => g.id === updGrp.id);
+            if (!freshGrp) return updGrp;
+            const baseGrp = baseGroups.find(g => g.id === updGrp.id);
+
+            const baseCases = Array.isArray(baseGrp?.cases) ? baseGrp.cases : [];
+            const mergedCases = (updGrp.cases || []).map(updCase => {
+              const freshCase = (freshGrp.cases || []).find(c => c.id === updCase.id);
+              if (!freshCase) return updCase;
+              const baseCase = baseCases.find(c => c.id === updCase.id);
+
+              if (baseCase) {
+                // If this user did not touch this case, preserve fresh server case completely
+                if (JSON.stringify(updCase) === JSON.stringify(baseCase)) {
+                  return freshCase;
+                }
+
+                // Field-level diff merge so concurrent edits on different fields/payments survive
+                const mergedCase = { ...freshCase };
+                const allKeys = new Set([...Object.keys(updCase), ...Object.keys(baseCase)]);
+                allKeys.forEach(k => {
+                  if (k === 'payments') return;
+                  if (JSON.stringify(updCase[k]) !== JSON.stringify(baseCase[k])) {
+                    if (updCase[k] !== undefined) {
+                      mergedCase[k] = updCase[k];
+                    } else {
+                      delete mergedCase[k];
+                    }
+                  }
+                });
+
+                const updPayStr = JSON.stringify(updCase.payments || []);
+                const basePayStr = JSON.stringify(baseCase.payments || []);
+                const freshPayStr = JSON.stringify(freshCase.payments || []);
+
+                if (updPayStr === basePayStr) {
+                  mergedCase.payments = freshCase.payments || [];
+                } else if (freshPayStr === basePayStr) {
+                  mergedCase.payments = updCase.payments || [];
+                } else {
+                  mergedCase.payments = mergePaymentsConcurrent(freshCase.payments, updCase.payments, baseCase.payments);
+                }
+
+                return mergedCase;
+              }
+
+              return { ...freshCase, ...updCase };
+            });
+
+            // Re-add cases added concurrently on server that were not in baseGrp
+            (freshGrp.cases || []).forEach(fc => {
+              if (!mergedCases.some(mc => mc.id === fc.id)) {
+                const existedInBase = baseCases.some(bc => bc.id === fc.id);
+                if (!existedInBase) mergedCases.push(fc);
+              }
+            });
+
+            return { ...updGrp, cases: mergedCases };
+          });
+
+          (freshCh.servantsGroups || []).forEach(fg => {
+            if (!mergedGroups.some(mg => mg.id === fg.id)) {
+              const existedInBase = baseGroups.some(bg => bg.id === fg.id);
+              if (!existedInBase) mergedGroups.push(fg);
+            }
+          });
+
+          return { ...updCh, servantsGroups: mergedGroups };
+        });
+
+        fresh.churches.forEach(fc => {
+          if (!mergedChurches.some(mc => mc.id === fc.id)) {
+            const existedInBase = baseChurches.some(bc => bc.id === fc.id);
+            if (!existedInBase) mergedChurches.push(fc);
+          }
+        });
+
+        return mergedChurches;
+      };
+
       const updateData = (updater) => {
         setData(prev => {
           const next = typeof updater === 'function' ? updater(prev) : updater;
@@ -17446,16 +17676,31 @@ function App() {
           // Safe cloud write ONLY triggered by explicit user actions
           if (db && currentVisitId && !isReadOnly) {
              setSyncStatus('syncing');
-             const toSave = { ...next, visitId: currentVisitId, updatedAt: now };
+             const latestRemote = (allVisitsRef.current || []).find(v => v.id === currentVisitId);
+             const mergedChurches = latestRemote ? mergeVisitChurches(latestRemote, next, prev) : (next.churches || []);
+             const toSave = stripUndefinedDeep({
+               ...(latestRemote || {}),
+               ...next,
+               churches: mergedChurches,
+               id: currentVisitId,
+               visitId: currentVisitId,
+               updatedAt: now
+             });
              if (!toSave.createdAt) toSave.createdAt = now;
              db.collection('visits').doc(currentVisitId).set(toSave)
                .then(() => {
                  setSyncStatus('synced');
                  if (typeof BackupService !== 'undefined') {
-                   BackupService.notifyDataChanged(db, allVisits);
+                   BackupService.notifyDataChanged(db, allVisitsRef.current);
                  }
                })
-               .catch(() => setSyncStatus('error'));
+               .catch((err) => {
+                 console.error('updateData write error:', err);
+                 setSyncStatus('error');
+                 if (err && (err.code === 'permission-denied' || err.code === 'unauthenticated')) {
+                   window.notifyError('تعذر حفظ تعديل الزيارة: السيرفر رفض الكتابة لانتهاء الجلسة أو نقص الصلاحيات.');
+                 }
+               });
           }
           return next;
         });
@@ -17589,92 +17834,126 @@ function App() {
         setQuickActionModalCase(item);
       };
 
-      const safeUpdateVisit = async (upd, reason = 'general') => {
-        if (!db || isReadOnly || !upd || !upd.id) return;
-        const visitRef = db.collection('visits').doc(upd.id);
+      const safeUpdateVisit = async (upd, reason = 'general', activityInfo = null) => {
+        if (isReadOnly) {
+          window.notifyWarning('عذراً، أنت في وضع المشاهدة فقط ولا يمكن حفظ التعديلات.');
+          return { ok: false, reason: 'readonly' };
+        }
+        if (!db || !upd || !upd.id) {
+          window.notifyError('تعذر الحفظ: بيانات الزيارة غير مكتملة أو قاعدة البيانات غير متاحة.');
+          return { ok: false, reason: 'invalid' };
+        }
+
+        const cleanUpd = stripUndefinedDeep(upd);
+        const baseVisit = (allVisitsRef.current || []).find(v => v.id === cleanUpd.id) || null;
+        const visitRef = db.collection('visits').doc(cleanUpd.id);
+        const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+
+        const recordAudit = () => {
+          if (activityInfo && currentUser && typeof AuthService !== 'undefined' && typeof AuthService.logActivity === 'function') {
+            AuthService.logActivity(currentUser, activityInfo.action, activityInfo.details);
+          }
+        };
+
+        const queueOfflineFallback = () => {
+          const offlineDoc = stripUndefinedDeep({
+            ...(baseVisit || {}),
+            ...cleanUpd,
+            churches: baseVisit ? mergeVisitChurches(baseVisit, cleanUpd, baseVisit) : (cleanUpd.churches || []),
+            updatedAt: Date.now()
+          });
+          setSyncStatus('error');
+          visitRef.set(offlineDoc)
+            .then(() => {
+              setSyncStatus('synced');
+              recordAudit();
+              if (typeof BackupService !== 'undefined') {
+                BackupService.notifyDataChanged(db, allVisitsRef.current);
+              }
+            })
+            .catch((err) => {
+              console.error('Deferred visit write error:', err);
+              setSyncStatus('error');
+              if (err && (err.code === 'permission-denied' || err.code === 'unauthenticated')) {
+                window.notifyError('فشلت المزامنة بعد عودة الاتصال: السيرفر رفض التعديل لانتهاء الجلسة أو نقص الصلاحيات.');
+              }
+            });
+          window.notifyWarning('تم الحفظ محلياً مؤقتاً لعدم وجود إنترنت. يرجى عدم إغلاق المتصفح حتى يعود الاتصال وتظهر علامة "تم الحفظ".');
+          return { ok: true, offline: true };
+        };
+
+        if (isOffline) {
+          return queueOfflineFallback();
+        }
+
+        setSyncStatus('syncing');
 
         try {
           await db.runTransaction(async (transaction) => {
             const doc = await transaction.get(visitRef);
             if (!doc.exists) {
-              transaction.set(visitRef, {
-                ...upd,
+              transaction.set(visitRef, stripUndefinedDeep({
+                ...cleanUpd,
                 updatedAt: Date.now()
-              });
+              }));
               return;
             }
 
             const fresh = doc.data();
-
-            // Smart Merge for Concurrency Protection:
-            // When multiple servants work concurrently on the same visit (e.g. paying installments or updating statuses),
-            // we merge at the church/group/case level so changes by Servant A are preserved when Servant B saves!
-            let mergedChurches = upd.churches || fresh.churches || [];
-
-            if (Array.isArray(fresh.churches) && Array.isArray(upd.churches)) {
-              mergedChurches = upd.churches.map(updCh => {
-                const freshCh = fresh.churches.find(c => c.id === updCh.id);
-                if (!freshCh) return updCh;
-
-                const mergedGroups = (updCh.servantsGroups || []).map(updGrp => {
-                  const freshGrp = (freshCh.servantsGroups || []).find(g => g.id === updGrp.id);
-                  if (!freshGrp) return updGrp;
-
-                  const mergedCases = (updGrp.cases || []).map(updCase => {
-                    const freshCase = (freshGrp.cases || []).find(c => c.id === updCase.id);
-                    if (!freshCase) return updCase;
-
-                    return {
-                      ...freshCase,
-                      ...updCase
-                    };
-                  });
-
-                  (freshGrp.cases || []).forEach(fc => {
-                    if (!mergedCases.some(mc => mc.id === fc.id)) {
-                      mergedCases.push(fc);
-                    }
-                  });
-
-                  return { ...updGrp, cases: mergedCases };
-                });
-
-                (freshCh.servantsGroups || []).forEach(fg => {
-                  if (!mergedGroups.some(mg => mg.id === fg.id)) {
-                    mergedGroups.push(fg);
-                  }
-                });
-
-                return { ...updCh, servantsGroups: mergedGroups };
-              });
-
-              fresh.churches.forEach(fc => {
-                if (!mergedChurches.some(mc => mc.id === fc.id)) {
-                  mergedChurches.push(fc);
-                }
-              });
-            }
-
-            const finalDoc = {
+            const mergedChurches = mergeVisitChurches(fresh, cleanUpd, baseVisit);
+            const finalDoc = stripUndefinedDeep({
               ...fresh,
-              ...upd,
+              ...cleanUpd,
               churches: mergedChurches,
               updatedAt: Date.now()
-            };
+            });
 
             transaction.set(visitRef, finalDoc);
           });
+
+          setSyncStatus('synced');
+          recordAudit();
           if (typeof BackupService !== 'undefined') {
-            BackupService.notifyDataChanged(db, allVisits);
+            BackupService.notifyDataChanged(db, allVisitsRef.current);
           }
+          return { ok: true, offline: false };
         } catch (err) {
-          console.warn("safeUpdateVisit fallback to direct set:", err);
+          console.warn("safeUpdateVisit transaction error:", err);
+
+          if (err && (err.code === 'permission-denied' || err.code === 'unauthenticated')) {
+            setSyncStatus('error');
+            window.notifyError('تعذر الحفظ: السيرفر رفض التعديل لعدم توفر الصلاحية أو انتهاء جلسة الدخول. يرجى تسجيل الخروج ثم الدخول مجدداً.');
+            return { ok: false, error: err };
+          }
+
+          if ((typeof navigator !== 'undefined' && !navigator.onLine) || (err && (err.code === 'unavailable' || err.code === 'failed-precondition'))) {
+            return queueOfflineFallback();
+          }
+
           try {
-            await visitRef.set({ ...upd, updatedAt: Date.now() });
+            const fallbackDoc = stripUndefinedDeep({
+              ...(baseVisit || {}),
+              ...cleanUpd,
+              churches: baseVisit ? mergeVisitChurches(baseVisit, cleanUpd, baseVisit) : (cleanUpd.churches || []),
+              updatedAt: Date.now()
+            });
+            await visitRef.set(fallbackDoc);
+            setSyncStatus('synced');
+            recordAudit();
             if (typeof BackupService !== 'undefined') {
-              BackupService.notifyDataChanged(db, allVisits);
+              BackupService.notifyDataChanged(db, allVisitsRef.current);
             }
-          } catch(e) {}
+            return { ok: true, offline: false };
+          } catch (fallbackErr) {
+            console.error("safeUpdateVisit fallback failed:", fallbackErr);
+            setSyncStatus('error');
+            if (fallbackErr && (fallbackErr.code === 'permission-denied' || fallbackErr.code === 'unauthenticated')) {
+              window.notifyError('تعذر الحفظ: السيرفر رفض التعديل لعدم توفر الصلاحية أو انتهاء جلسة الدخول.');
+            } else {
+              window.notifyError('فشل حفظ التعديلات على السيرفر. يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.');
+            }
+            return { ok: false, error: fallbackErr };
+          }
         }
       };
 
@@ -18069,7 +18348,7 @@ function App() {
              {activeTab === 'installments' && (
                 <InstallmentsPage 
                    allVisits={allVisits.filter(v => !v.isDeleted)} 
-                   onUpdateVisit={(upd) => safeUpdateVisit(upd, 'installments')} 
+                   onUpdateVisit={(upd, activityInfo = null) => safeUpdateVisit(upd, 'installments', activityInfo)} 
                    onExport={openExportModal} 
                 />
              )}
@@ -18129,21 +18408,40 @@ function App() {
                caseObj={quickActionModalCase.caseObj}
                churchName={quickActionModalCase.churchName}
                regionName={quickActionModalCase.regionName || ''}
-               onSavePayments={(updatedPayments) => {
+               onSavePayments={async (updatedPayments, caseMeta = {}) => {
                  const targetVisit = allVisits.find(v => v.id === quickActionModalCase.visitId);
-                 if (!targetVisit) return;
+                 if (!targetVisit) return { ok: false };
                  const updatedChurches = (targetVisit.churches || []).map(ch => ch.id === quickActionModalCase.churchId ? {
                    ...ch,
                    servantsGroups: (ch.servantsGroups || []).map(sg => sg.id === quickActionModalCase.groupId ? {
                      ...sg,
                      cases: (sg.cases || []).map(c => c.id === quickActionModalCase.caseObj.id ? {
                        ...c,
-                       payments: updatedPayments
+                       payments: updatedPayments !== undefined ? updatedPayments : c.payments,
+                       ...caseMeta
                      } : c)
                    } : sg)
                  } : ch);
-                 safeUpdateVisit({ ...targetVisit, churches: updatedChurches }, 'quickActionModal');
-                 setQuickActionModalCase(prev => prev ? ({ ...prev, caseObj: { ...prev.caseObj, payments: updatedPayments } }) : null);
+                 const caseLabel = quickActionModalCase.caseObj.caseName || quickActionModalCase.caseObj.name || 'حالة';
+                 const res = await safeUpdateVisit(
+                   { ...targetVisit, churches: updatedChurches },
+                   'quickActionModal',
+                   {
+                     action: 'تحديث أقساط حالة (بحث سريع)',
+                     details: `تحديث أقساط أو بيانات الحالة (${caseLabel}) في زيارة (${targetVisit.location || targetVisit.date || targetVisit.id}).`
+                   }
+                 );
+                 if (res && res.ok) {
+                   setQuickActionModalCase(prev => prev ? ({
+                     ...prev,
+                     caseObj: {
+                       ...prev.caseObj,
+                       payments: updatedPayments !== undefined ? updatedPayments : prev.caseObj.payments,
+                       ...caseMeta
+                     }
+                   }) : null);
+                 }
+                 return res;
                }}
                onClose={() => setQuickActionModalCase(null)}
              />
@@ -18389,7 +18687,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1793179898610";
+      const CLIENT_BUILD_ID = "1796023230752";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
