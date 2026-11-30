@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796023230752" />
+  <meta name="app-build-id" content="1796024540214" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -3569,7 +3569,16 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         setEditingCaseInfo({ caseObj, churchId, groupId });
       };
 
-      const handleSaveNewCase = (e) => {
+      const commitArchiveUpdate = async (updatedVisit, activityInfo, successMsg = null) => {
+        if (!onUpdateVisit) return { ok: false };
+        const res = await onUpdateVisit(updatedVisit, activityInfo);
+        if (res && res.ok && !res.offline && successMsg && typeof window.notifySuccess === 'function') {
+          window.notifySuccess(successMsg);
+        }
+        return res || { ok: false };
+      };
+
+      const handleSaveNewCase = async (e) => {
         e.preventDefault();
         if (!addingCaseToChurch || !newCaseForm.name.trim()) {
           window.notifyWarning('يرجى إدخال اسم المستفيد.');
@@ -3616,13 +3625,18 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           return { ...ch, servantsGroups: sgs };
         });
 
-        onUpdateVisit({ ...visit, churches: updatedChurches });
-        setAddingCaseToChurch(null);
-        setNewCaseForm({ name: '', nationalId: '', servantsNames: '', projectType: '', projectValue: '', installmentAmount: '', notes: '' });
-        window.notifySuccess(`تم إضافة حالة "${newCaseForm.name.trim()}" بنجاح.`);
+        const res = await commitArchiveUpdate(
+          { ...visit, churches: updatedChurches },
+          { action: 'إضافة حالة في الأرشيف', details: `إضافة الحالة (${newCaseForm.name.trim()}) إلى زيارة (${visit.location || visit.date || visit.id}).` },
+          `تم إضافة حالة "${newCaseForm.name.trim()}" بنجاح.`
+        );
+        if (res && res.ok) {
+          setAddingCaseToChurch(null);
+          setNewCaseForm({ name: '', nationalId: '', servantsNames: '', projectType: '', projectValue: '', installmentAmount: '', notes: '' });
+        }
       };
 
-      const handleSaveEditCase = (updatedCase) => {
+      const handleSaveEditCase = async (updatedCase) => {
         if (!onUpdateVisit || !editingCaseInfo) return;
         const { churchId, groupId } = editingCaseInfo;
         const updatedChurches = (visit.churches || []).map(ch => ch.id === churchId ? {
@@ -3632,11 +3646,17 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             cases: (sg.cases || []).map(c => c.id === updatedCase.id ? updatedCase : c)
           } : sg)
         } : ch);
-        onUpdateVisit({ ...visit, churches: updatedChurches });
-        setEditingCaseInfo(null);
+        const res = await commitArchiveUpdate(
+          { ...visit, churches: updatedChurches },
+          { action: 'تعديل حالة في الأرشيف', details: `تعديل بيانات الحالة (${updatedCase.caseName || updatedCase.name || 'حالة'}) في زيارة (${visit.location || visit.date || visit.id}).` },
+          'تم حفظ تعديل بيانات الحالة بنجاح.'
+        );
+        if (res && res.ok) {
+          setEditingCaseInfo(null);
+        }
       };
 
-      const handleDeleteCase = (caseId, caseName, churchId, groupId) => {
+      const handleDeleteCase = async (caseId, caseName, churchId, groupId) => {
         if (!confirm('\u0647\u0644 \u0623\u0646\u062a \u0645\u062a\u0623\u0643\u062f \u0645\u0646 \u062d\u063f\u0641 \u062d\u0627\u0644\u0629 "' + (caseName || '') + '"\u061f')) return;
         if (!onUpdateVisit) return;
         const updatedChurches = (visit.churches || []).map(ch => ch.id === churchId ? {
@@ -3646,7 +3666,10 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             cases: (sg.cases || []).filter(c => c.id !== caseId)
           } : sg)
         } : ch);
-        onUpdateVisit({ ...visit, churches: updatedChurches });
+        await commitArchiveUpdate(
+          { ...visit, churches: updatedChurches },
+          { action: 'حذف حالة من الأرشيف', details: `حذف الحالة (${caseName || 'حالة'}) من زيارة (${visit.location || visit.date || visit.id}).` }
+        );
       };
 
       const handleEditChurch = (ch, e) => {
@@ -3659,7 +3682,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         });
       };
 
-      const handleSaveNewRegion = ({ regionName, visitNumber }) => {
+      const handleSaveNewRegion = async ({ regionName, visitNumber }) => {
         if (!onUpdateVisit) return;
         const canonicalReg = typeof normalizeRegionName === 'function' ? normalizeRegionName(regionName) : regionName;
         const updatedVisit = {
@@ -3670,15 +3693,18 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           },
           updatedAt: Date.now()
         };
-        onUpdateVisit(updatedVisit);
-        setExpandedRegions(prev => ({ ...prev, [canonicalReg]: true }));
-        setAddingRegionModal(false);
-        if (typeof window.notifySuccess === 'function') {
-          window.notifySuccess(`تم إضافة مركز (${canonicalReg}) بنجاح!`);
+        const res = await commitArchiveUpdate(
+          updatedVisit,
+          { action: 'إضافة مركز في الأرشيف', details: `إضافة مركز (${canonicalReg}) في زيارة (${visit.location || visit.date || visit.id}).` },
+          `تم إضافة مركز (${canonicalReg}) بنجاح!`
+        );
+        if (res && res.ok) {
+          setExpandedRegions(prev => ({ ...prev, [canonicalReg]: true }));
+          setAddingRegionModal(false);
         }
       };
 
-      const handleAddGroupToChurch = (churchId) => {
+      const handleAddGroupToChurch = async (churchId) => {
         if (!onUpdateVisit || isReadOnly) return;
         const newGroup = {
           id: typeof uuidv4 === 'function' ? uuidv4() : Date.now().toString(36) + Math.random().toString(36).substr(2, 5),
@@ -3694,20 +3720,19 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           }
           return ch;
         });
-        onUpdateVisit({
-          ...visit,
-          churches: updatedChurches,
-          updatedAt: Date.now()
-        });
-        setEditingGroupId(newGroup.id);
-        setEditingGroupChurchId(churchId);
-        setServantNameInput('');
-        if (typeof window.notifySuccess === 'function') {
-          window.notifySuccess('تم إضافة مجموعة خدام جديدة! يمكنك كتابة أسماء الخدام الآن.');
+        const res = await commitArchiveUpdate(
+          { ...visit, churches: updatedChurches, updatedAt: Date.now() },
+          null,
+          'تم إضافة مجموعة خدام جديدة! يمكنك كتابة أسماء الخدام الآن.'
+        );
+        if (res && res.ok) {
+          setEditingGroupId(newGroup.id);
+          setEditingGroupChurchId(churchId);
+          setServantNameInput('');
         }
       };
 
-      const handleSaveServantsNames = (churchId, groupId, newNames) => {
+      const handleSaveServantsNames = async (churchId, groupId, newNames) => {
         if (!onUpdateVisit || isReadOnly) return;
         const updatedChurches = (visit.churches || []).map(ch => {
           if (ch.id === churchId) {
@@ -3723,19 +3748,18 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           }
           return ch;
         });
-        onUpdateVisit({
-          ...visit,
-          churches: updatedChurches,
-          updatedAt: Date.now()
-        });
-        setEditingGroupId(null);
-        setEditingGroupChurchId(null);
-        if (typeof window.notifySuccess === 'function') {
-          window.notifySuccess('تم حفظ أسماء الخدام بنجاح!');
+        const res = await commitArchiveUpdate(
+          { ...visit, churches: updatedChurches, updatedAt: Date.now() },
+          null,
+          'تم حفظ أسماء الخدام بنجاح!'
+        );
+        if (res && res.ok) {
+          setEditingGroupId(null);
+          setEditingGroupChurchId(null);
         }
       };
 
-      const handleDeleteServantsGroup = (churchId, groupId) => {
+      const handleDeleteServantsGroup = async (churchId, groupId) => {
         if (!onUpdateVisit || isReadOnly) return;
         const updatedChurches = (visit.churches || []).map(ch => {
           if (ch.id === churchId) {
@@ -3746,17 +3770,14 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           }
           return ch;
         });
-        onUpdateVisit({
-          ...visit,
-          churches: updatedChurches,
-          updatedAt: Date.now()
-        });
-        if (typeof window.notifySuccess === 'function') {
-          window.notifySuccess('تم حذف مجموعة الخدام.');
-        }
+        await commitArchiveUpdate(
+          { ...visit, churches: updatedChurches, updatedAt: Date.now() },
+          null,
+          'تم حذف مجموعة الخدام.'
+        );
       };
 
-      const handleSaveNewChurch = ({ regionName, villageName, churchName }) => {
+      const handleSaveNewChurch = async ({ regionName, villageName, churchName }) => {
         if (!onUpdateVisit) return;
         const newChurch = {
           id: uuidv4(),
@@ -3770,16 +3791,19 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           churches: [newChurch, ...(visit.churches || [])],
           updatedAt: Date.now()
         };
-        onUpdateVisit(updatedVisit);
-        setExpandedChurches(prev => ({ ...prev, [newChurch.id]: true }));
-        setExpandedRegions(prev => ({ ...prev, [newChurch.regionName]: true }));
-        setAddingChurchModal(null);
-        if (typeof window.notifySuccess === 'function') {
-          window.notifySuccess(`تم إضافة كنيسة (${newChurch.churchName}) بنجاح!`);
+        const res = await commitArchiveUpdate(
+          updatedVisit,
+          { action: 'إضافة كنيسة في الأرشيف', details: `إضافة كنيسة (${newChurch.churchName}) في زيارة (${visit.location || visit.date || visit.id}).` },
+          `تم إضافة كنيسة (${newChurch.churchName}) بنجاح!`
+        );
+        if (res && res.ok) {
+          setExpandedChurches(prev => ({ ...prev, [newChurch.id]: true }));
+          setExpandedRegions(prev => ({ ...prev, [newChurch.regionName]: true }));
+          setAddingChurchModal(null);
         }
       };
 
-      const handleSaveEditChurch = (churchId, newChurchName, newRegionName, newVillageName) => {
+      const handleSaveEditChurch = async (churchId, newChurchName, newRegionName, newVillageName) => {
         if (!onUpdateVisit) return;
         const canonicalReg = typeof normalizeRegionName === 'function' ? normalizeRegionName(newRegionName) : (newRegionName.trim() || '');
         const updatedChurches = (visit.churches || []).map(ch => ch.id === churchId ? {
@@ -3788,11 +3812,16 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           regionName: canonicalReg || ch.regionName,
           villageName: newVillageName.trim() || ch.villageName
         } : ch);
-        onUpdateVisit({ ...visit, churches: updatedChurches });
-        setEditingChurchInfo(null);
+        const res = await commitArchiveUpdate(
+          { ...visit, churches: updatedChurches },
+          { action: 'تعديل بيانات كنيسة في الأرشيف', details: `تعديل كنيسة (${newChurchName.trim()}) في زيارة (${visit.location || visit.date || visit.id}).` }
+        );
+        if (res && res.ok) {
+          setEditingChurchInfo(null);
+        }
       };
 
-      const handleRenameRegion = (oldName, newName, visitNumber) => {
+      const handleRenameRegion = async (oldName, newName, visitNumber) => {
         const trimmed = (newName || '').trim();
         if (!trimmed) {
           setRenamingRegion(null);
@@ -3827,22 +3856,28 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           churches: updatedChurches,
           updatedAt: Date.now()
         };
-        onUpdateVisit(updatedVisit);
-        setRenamingRegion(null);
-        if (typeof window.notifySuccess === 'function') {
-          window.notifySuccess(`تم حفظ ودمج بيانات المركز بنجاح!`);
+        const res = await commitArchiveUpdate(
+          updatedVisit,
+          { action: 'تعديل اسم مركز في الأرشيف', details: `تعديل اسم المركز من (${oldName}) إلى (${canonicalNew}) في زيارة (${visit.location || visit.date || visit.id}).` },
+          `تم حفظ ودمج بيانات المركز بنجاح!`
+        );
+        if (res && res.ok) {
+          setRenamingRegion(null);
         }
       };
 
-      const handleDeleteChurch = (churchId, churchName, e) => {
+      const handleDeleteChurch = async (churchId, churchName, e) => {
         if (e) e.stopPropagation();
         if (!confirm('\u0647\u0644 \u0623\u0646\u062a \u0645\u062a\u0623\u0643\u062f \u0645\u0646 \u062d\u063f\u0641 \u0643\u0646\u064a\u0633\u0629 "' + (churchName || '') + '" \u0648\u062c\u0645\u064a\u0639 \u062d\u0627\u0644\u0627\u062a\u0647\u0627 \u0646\u0647\u0627\u0626\u064a\u0627\u064b\u061f')) return;
         if (!onUpdateVisit) return;
         const updatedChurches = (visit.churches || []).filter(ch => ch.id !== churchId);
-        onUpdateVisit({ ...visit, churches: updatedChurches });
+        await commitArchiveUpdate(
+          { ...visit, churches: updatedChurches },
+          { action: 'حذف كنيسة من الأرشيف', details: `حذف كنيسة (${churchName || 'كنيسة'}) من زيارة (${visit.location || visit.date || visit.id}).` }
+        );
       };
 
-      const handleSaveExecutionCase = (updatedCase) => {
+      const handleSaveExecutionCase = async (updatedCase) => {
         if (!onUpdateVisit || !executingCaseInfo) return;
         const { churchId, groupId } = executingCaseInfo;
         const updatedChurches = (visit.churches || []).map(ch => ch.id === churchId ? {
@@ -3853,11 +3888,16 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           } : sg)
         } : ch);
         const nextVisit = { ...visit, churches: updatedChurches };
-        onUpdateVisit(nextVisit);
-        setExecutingCaseInfo(null);
+        const res = await commitArchiveUpdate(
+          nextVisit,
+          { action: 'تحديث تنفيذ حالة في الأرشيف', details: `تحديث بيانات تنفيذ الحالة (${updatedCase.caseName || updatedCase.name || 'حالة'}) في زيارة (${visit.location || visit.date || visit.id}).` }
+        );
+        if (res && res.ok) {
+          setExecutingCaseInfo(null);
+        }
       };
 
-      const handleApplyExcelUpdates = (selectedMatches, execDate) => {
+      const handleApplyExcelUpdates = async (selectedMatches, execDate) => {
         if (!onUpdateVisit) return;
         const updatedChurches = (visit.churches || []).map(ch => ({
           ...ch,
@@ -3881,9 +3921,14 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           }))
         }));
         const nextVisit = { ...visit, churches: updatedChurches };
-        onUpdateVisit(nextVisit);
-        setShowImportModal(false);
-        alert(`تم بنجاح تحديث وتأكيد تنفيذ ${selectedMatches.length} حالة في هذه الزيارة!`);
+        const res = await commitArchiveUpdate(
+          nextVisit,
+          { action: 'اعتماد تنفيذ من الإكسيل في الأرشيف', details: `تحديث وتأكيد تنفيذ (${selectedMatches.length}) حالة في زيارة (${visit.location || visit.date || visit.id}).` },
+          `تم بنجاح تحديث وتأكيد تنفيذ ${selectedMatches.length} حالة في هذه الزيارة!`
+        );
+        if (res && res.ok) {
+          setShowImportModal(false);
+        }
       };
 
       return (
@@ -5114,7 +5159,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const uniqueChurches = Array.from(new Set((currentVisit.churches || []).filter(ch => !filterRegion || ch.regionName === filterRegion).map(ch => ch.churchName).filter(Boolean))).sort();
 
       // Handlers
-      const handleSingleQuickExecute = (caseObj, churchId, groupId) => {
+      const handleSingleQuickExecute = async (caseObj, churchId, groupId) => {
         const updatedChurches = (currentVisit.churches || []).map(ch => ch.id === churchId ? {
           ...ch,
           servantsGroups: (ch.servantsGroups || []).map(sg => sg.id === groupId ? {
@@ -5129,10 +5174,16 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             } : c)
           } : sg)
         } : ch);
-        onUpdateVisit({ ...currentVisit, churches: updatedChurches });
+        const res = await onUpdateVisit({ ...currentVisit, churches: updatedChurches }, {
+          action: 'اعتماد تنفيذ حالة',
+          details: `تأكيد تنفيذ الحالة (${caseObj.caseName || caseObj.name || 'حالة'}) في زيارة (${currentVisit.location || currentVisit.date || currentVisit.id}).`
+        });
+        if (res && res.ok && !res.offline && typeof window.notifySuccess === 'function') {
+          window.notifySuccess('تم اعتماد تنفيذ الحالة وحفظها بنجاح.');
+        }
       };
 
-      const handleRevertToInitial = (caseId, churchId, groupId) => {
+      const handleRevertToInitial = async (caseId, churchId, groupId) => {
         const updatedChurches = (currentVisit.churches || []).map(ch => ch.id === churchId ? {
           ...ch,
           servantsGroups: (ch.servantsGroups || []).map(sg => sg.id === groupId ? {
@@ -5143,10 +5194,13 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             } : c)
           } : sg)
         } : ch);
-        onUpdateVisit({ ...currentVisit, churches: updatedChurches });
+        await onUpdateVisit({ ...currentVisit, churches: updatedChurches }, {
+          action: 'إرجاع حالة لقيد المراجعة',
+          details: `إرجاع حالة من حالة التنفيذ في زيارة (${currentVisit.location || currentVisit.date || currentVisit.id}).`
+        });
       };
 
-      const handleSaveExecutionCase = (updatedCase) => {
+      const handleSaveExecutionCase = async (updatedCase) => {
         if (!executingCaseInfo) return;
         const { churchId, groupId } = executingCaseInfo;
         const updatedChurches = (currentVisit.churches || []).map(ch => ch.id === churchId ? {
@@ -5156,11 +5210,19 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             cases: (sg.cases || []).map(c => c.id === updatedCase.id ? updatedCase : c)
           } : sg)
         } : ch);
-        onUpdateVisit({ ...currentVisit, churches: updatedChurches });
-        setExecutingCaseInfo(null);
+        const res = await onUpdateVisit({ ...currentVisit, churches: updatedChurches }, {
+          action: 'تحديث بيانات تنفيذ حالة',
+          details: `حفظ بيانات تنفيذ الحالة (${updatedCase.caseName || updatedCase.name || 'حالة'}) في زيارة (${currentVisit.location || currentVisit.date || currentVisit.id}).`
+        });
+        if (res && res.ok) {
+          setExecutingCaseInfo(null);
+          if (!res.offline && typeof window.notifySuccess === 'function') {
+            window.notifySuccess('تم حفظ بيانات تنفيذ الحالة بنجاح.');
+          }
+        }
       };
 
-      const handleExecuteBulkConfirmed = (casesToExecute, execDate, notes) => {
+      const handleExecuteBulkConfirmed = async (casesToExecute, execDate, notes) => {
         const targetIds = new Set(casesToExecute.map(m => m.caseObj.id));
         const updatedChurches = (currentVisit.churches || []).map(ch => ({
           ...ch,
@@ -5182,13 +5244,20 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             })
           }))
         }));
-        onUpdateVisit({ ...currentVisit, churches: updatedChurches });
-        setBulkConfirmInfo(null);
-        setSelectedCaseIds({});
-        alert(`تم بنجاح اعتماد وتأكيد تنفيذ ${casesToExecute.length} حالة!`);
+        const res = await onUpdateVisit({ ...currentVisit, churches: updatedChurches }, {
+          action: 'اعتماد تنفيذ مجمع',
+          details: `اعتماد تنفيذ (${casesToExecute.length}) حالة في زيارة (${currentVisit.location || currentVisit.date || currentVisit.id}).`
+        });
+        if (res && res.ok) {
+          setBulkConfirmInfo(null);
+          setSelectedCaseIds({});
+          if (!res.offline) {
+            window.notifySuccess(`تم بنجاح اعتماد وتأكيد تنفيذ ${casesToExecute.length} حالة!`);
+          }
+        }
       };
 
-      const handleApplyExcelUpdates = (selectedMatches, execDate) => {
+      const handleApplyExcelUpdates = async (selectedMatches, execDate) => {
         const updatedChurches = (currentVisit.churches || []).map(ch => ({
           ...ch,
           servantsGroups: (ch.servantsGroups || []).map(sg => ({
@@ -5210,9 +5279,16 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             })
           }))
         }));
-        onUpdateVisit({ ...currentVisit, churches: updatedChurches });
-        setShowImportModal(false);
-        alert(`تم بنجاح تحديث وتأكيد تنفيذ ${selectedMatches.length} حالة من ملف الإكسيل!`);
+        const res = await onUpdateVisit({ ...currentVisit, churches: updatedChurches }, {
+          action: 'اعتماد تنفيذ من الإكسيل',
+          details: `تحديث وتأكيد تنفيذ (${selectedMatches.length}) حالة من الإكسيل في زيارة (${currentVisit.location || currentVisit.date || currentVisit.id}).`
+        });
+        if (res && res.ok) {
+          setShowImportModal(false);
+          if (!res.offline) {
+            window.notifySuccess(`تم بنجاح تحديث وتأكيد تنفيذ ${selectedMatches.length} حالة من ملف الإكسيل!`);
+          }
+        }
       };
 
       // Multi-Select Helpers
@@ -7193,7 +7269,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const [alreadyPaidAmount, setAlreadyPaidAmount] = useState('');
       const [notes, setNotes] = useState('');
 
-      const handleSubmit = (e) => {
+      const handleSubmit = async (e) => {
         e.preventDefault();
         const pVal = parseFloat(projectValue);
         const instAmt = parseFloat(installmentAmount);
@@ -7289,9 +7365,16 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           churches: churches
         };
 
-        onUpdateVisit(updatedVisit);
-        alert('تمت إضافة الحالة السابقة بنجاح كمشروع منفذ!');
-        onClose();
+        const res = await onUpdateVisit(updatedVisit, {
+          action: 'إضافة حالة سابقة يدوياً',
+          details: `إضافة الحالة (${caseName.trim()}) إلى زيارة (${updatedVisit.location || updatedVisit.date || updatedVisit.id}) بقيمة (${pVal}) وقسط (${instAmt}).`
+        });
+        if (res && res.ok) {
+          if (!res.offline && typeof window.notifySuccess === 'function') {
+            window.notifySuccess('تمت إضافة الحالة السابقة بنجاح كمشروع منفذ!');
+          }
+          onClose();
+        }
       };
 
       return (
@@ -8203,7 +8286,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       };
 
       // Adopt Excel's name (e.g. "فراخ") and globally rename old/typo name ("فريخ") across all past visits
-      const handleGlobalAdoptAndRename = (sugId, excelName, oldName, type, targetVillage = null, targetRegion = null) => {
+      const handleGlobalAdoptAndRename = async (sugId, excelName, oldName, type, targetVillage = null, targetRegion = null) => {
         const normOld = (typeof normalizeArabicText === 'function' ? normalizeArabicText(oldName) : String(oldName).trim()).replace(/\s+/g, '');
         const normExcel = (typeof normalizeArabicText === 'function' ? normalizeArabicText(excelName) : String(excelName).trim()).replace(/\s+/g, '');
 
@@ -8238,7 +8321,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         // 2. Globally update all existing visits in the system if onUpdateVisit provided
         if (typeof onUpdateVisit === 'function' && Array.isArray(allVisits)) {
           let updatedCount = 0;
-          allVisits.forEach(v => {
+          let allVisitsOk = true;
+          let anyOffline = false;
+          for (const v of allVisits) {
             let visitChanged = false;
             const updatedChurches = (v.churches || []).map(ch => {
               let churchObj = { ...ch };
@@ -8291,11 +8376,21 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
 
             if (visitChanged) {
               updatedCount++;
-              onUpdateVisit({ ...v, churches: updatedChurches });
+              const res = await onUpdateVisit({ ...v, churches: updatedChurches }, {
+                action: 'توحيد مسمى أثناء الاستيراد',
+                details: `تعديل "${oldName}" إلى "${excelName}" في زيارة (${v.location || v.date || v.id}).`
+              });
+              if (!res || !res.ok) {
+                allVisitsOk = false;
+                break;
+              }
+              if (res.offline) anyOffline = true;
             }
-          });
+          }
 
-          if (typeof window.notifySuccess === 'function') {
+          if (!allVisitsOk) return;
+
+          if (!anyOffline && typeof window.notifySuccess === 'function') {
             window.notifySuccess(`تم اعتماد "${excelName}" رسمياً وتصحيح مسمى "${oldName}" في جميع الزيارات السابقة بنجاح!`);
           }
         } else {
@@ -8394,7 +8489,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       };
 
       // CONFIRM & IMPORT FUNCTION (Only executed when clicking Confirm)
-      const handleConfirmImport = () => {
+      const handleConfirmImport = async () => {
         if (parsedCases.length === 0) {
           alert('لا توجد حالات للاستيراد.');
           return;
@@ -8501,6 +8596,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         });
 
         // Save into target visit
+        let saveRes = { ok: false };
         if (targetVisitChoice === 'new_custom') {
           const finalLoc = customVisitLocation.trim();
           if (!finalLoc) {
@@ -8515,7 +8611,10 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             churches: Object.values(churchMap),
             createdAt: Date.now() - 50000
           };
-          onUpdateVisit(newVisitObj);
+          saveRes = await onUpdateVisit(newVisitObj, {
+            action: 'استيراد إكسيل لمشاريع سابقة',
+            details: `إنشاء زيارة (${finalLoc}) واستيراد (${parsedCases.length}) مشروع.`
+          });
         } else {
           const existing = activeVisits.find(v => v.id === targetVisitChoice);
           if (existing) {
@@ -8539,11 +8638,18 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                 mergedChurches[exIdx] = exCh;
               }
             });
-            onUpdateVisit({
+            saveRes = await onUpdateVisit({
               ...existing,
               churches: mergedChurches
+            }, {
+              action: 'استيراد إكسيل داخل زيارة قائمة',
+              details: `دمج واستيراد (${parsedCases.length}) مشروع في زيارة (${existing.location || existing.date || existing.id}).`
             });
           }
+        }
+
+        if (!saveRes || !saveRes.ok) {
+          return;
         }
 
         try {
@@ -8554,7 +8660,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           db.collection('app_drafts').doc(userDraftDocId).delete().catch(() => {});
         }
 
-        alert(`تم بنجاح اعتماد واستيراد (${formatNumber(parsedCases.length)}) مشروع وترحيلها لصفحة الأقساط!`);
+        if (!saveRes.offline && typeof window.notifySuccess === 'function') {
+          window.notifySuccess(`تم بنجاح اعتماد واستيراد (${formatNumber(parsedCases.length)}) مشروع وترحيلها لصفحة الأقساط!`);
+        }
         onClose();
       };
 
@@ -10750,14 +10858,17 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
         const updatedVisit = { ...targetVisit, churches: updatedChurches };
         const caseLabel = caseObj.caseName || caseObj.beneficiaryName || caseObj.name || 'حالة';
         const visitLabel = targetVisit.location || targetVisit.date || visitId;
+        const oldPayments = caseObj.payments || [];
+        const oldPaidSum = oldPayments.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
+        const newPaidSum = (updatedPayments !== undefined ? updatedPayments : oldPayments).reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
         const activityInfo = updatedPayments !== undefined
           ? {
               action: 'تحديث أقساط حالة',
-              details: `حفظ سجل دفعات الحالة (${caseLabel}) في زيارة (${visitLabel}) - إجمالي الدفعات: ${updatedPayments.length}.`
+              details: `سجل دفعات الحالة (${caseLabel}) في زيارة (${visitLabel}): إجمالي المسدد من (${oldPaidSum}) إلى (${newPaidSum}) ج.م، وعدد الدفعات من (${oldPayments.length}) إلى (${updatedPayments.length}).`
             }
           : {
               action: 'تحديث بيانات قسط/إعفاء حالة',
-              details: `تحديث موعد أول قسط أو حالة الإعفاء للحالة (${caseLabel}) في زيارة (${visitLabel}).`
+              details: `تحديث موعد أول قسط أو الإعفاء للحالة (${caseLabel}) في زيارة (${visitLabel}).`
             };
 
         const res = await onUpdateVisit(updatedVisit, activityInfo);
@@ -10856,10 +10967,12 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
           } : sg)
         } : ch);
 
+        const oldProjectVal = parseFloat(caseObj.executedProjectValue || caseObj.projectValue) || 0;
+        const oldInstVal = parseFloat(caseObj.executedInstallmentAmount || caseObj.installmentAmount) || 0;
         const updatedVisit = { ...targetVisit, churches: updatedChurches };
         const res = await onUpdateVisit(updatedVisit, {
           action: 'تعديل بيانات وقيم حالة',
-          details: `تعديل قيم أو بيانات الحالة (${formValues.caseName.trim()}) إلى قيمة مشروع (${val}) وقسط (${inst}) في زيارة (${targetVisit.location || targetVisit.date || visitId}).`
+          details: `تعديل الحالة (${formValues.caseName.trim()}) في زيارة (${targetVisit.location || targetVisit.date || visitId}): قيمة المشروع من (${oldProjectVal}) إلى (${val})، والقسط من (${oldInstVal}) إلى (${inst}).`
         });
         if (res && res.ok) {
           setEditingCaseInfo(null);
@@ -16502,11 +16615,13 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
 
       const [dismissed, setDismissed] = React.useState(new Set());
 
-      const handleUnify = (keepName, replaceName, type) => {
+      const handleUnify = async (keepName, replaceName, type) => {
         let updatedCount = 0;
         const normReplace = norm(replaceName);
+        let allOk = true;
+        let anyOffline = false;
 
-        activeVisits.forEach(v => {
+        for (const v of activeVisits) {
           let changed = false;
           const updatedChurches = (v.churches || []).map(ch => {
             if (type === 'church') {
@@ -16539,11 +16654,23 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
             }
             return ch;
           });
-          if (changed) onUpdateVisit({ ...v, churches: updatedChurches });
-        });
+          if (changed) {
+            const res = await onUpdateVisit({ ...v, churches: updatedChurches }, {
+              action: 'توحيد مسميات',
+              details: `توحيد "${replaceName}" إلى "${keepName}" في زيارة (${v.location || v.date || v.id}).`
+            });
+            if (!res || !res.ok) {
+              allOk = false;
+              break;
+            }
+            if (res.offline) anyOffline = true;
+          }
+        }
+
+        if (!allOk) return;
 
         setDismissed(prev => new Set([...prev, `${type}__${replaceName}`]));
-        if (typeof window.notifySuccess === 'function') {
+        if (!anyOffline && typeof window.notifySuccess === 'function') {
           window.notifySuccess(`تم توحيد "${replaceName}" → "${keepName}" في ${updatedCount} حالة بنجاح!`);
         }
       };
@@ -16990,7 +17117,7 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
 
       const uniqueRegions = Array.from(new Set((visit.churches || []).map(c => c.regionName).filter(Boolean)));
 
-      const handleSubmit = (e) => {
+      const handleSubmit = async (e) => {
         if (e) e.preventDefault();
         const trimmedLoc = location.trim();
         if (!trimmedLoc) {
@@ -17066,13 +17193,19 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
           updatedAt: Date.now()
         };
 
+        let res = { ok: true, offline: false };
         if (typeof onSave === 'function') {
-          onSave(updatedVisit);
+          const saveRes = await onSave(updatedVisit);
+          if (saveRes && typeof saveRes === 'object') {
+            res = saveRes;
+          }
         }
-        if (typeof window.notifySuccess === 'function') {
-          window.notifySuccess('تم تحديث بيانات النزلة ومواعيد الأقساط بنجاح!');
+        if (res && res.ok) {
+          if (!res.offline && typeof window.notifySuccess === 'function') {
+            window.notifySuccess('تم تحديث بيانات النزلة ومواعيد الأقساط بنجاح!');
+          }
+          onClose();
         }
-        onClose();
       };
 
       return (
@@ -17798,11 +17931,34 @@ function App() {
       };
 
 
-      // Online/Offline & Global Search Ctrl+K listeners
+      // Online/Offline, Unsaved-Sync Guard & Global Search Ctrl+K listeners
+      const pendingRetriesRef = useRef({});
+      const [pendingRetryCount, setPendingRetryCount] = useState(0);
+      const syncStatusRef = useRef(syncStatus);
+      const sizeWarnedVisitsRef = useRef(new Set());
+      const authWarnedRef = useRef(false);
+
+      useEffect(() => {
+        syncStatusRef.current = syncStatus;
+      }, [syncStatus]);
+
+      useEffect(() => {
+        if (!authLoading && currentUser && auth && !auth.currentUser && !currentUser.isMasterLogin && !authWarnedRef.current) {
+          authWarnedRef.current = true;
+          window.notifyWarning('تنبيه: جلسة المصادقة السحابية غير نشطة حالياً. إذا واجهت رفضاً في الحفظ يرجى تسجيل الخروج ثم الدخول مجدداً.');
+        }
+      }, [authLoading, currentUser]);
+
       useEffect(() => {
         const handleOnline = () => {
           setIsOnline(true);
           window.notifySuccess('🌐 تم استعادة الاتصال بالإنترنت بنجاح!');
+          const pendingList = Object.values(pendingRetriesRef.current || {});
+          if (pendingList.length > 0) {
+            setTimeout(() => {
+              retryPendingUpdates();
+            }, 600);
+          }
         };
         const handleOffline = () => {
           setIsOnline(false);
@@ -17814,15 +17970,24 @@ function App() {
             setShowGlobalSearch(prev => !prev);
           }
         };
+        const handleBeforeUnload = (e) => {
+          const hasPending = Object.keys(pendingRetriesRef.current || {}).length > 0;
+          if (syncStatusRef.current === 'syncing' || syncStatusRef.current === 'error' || hasPending) {
+            e.preventDefault();
+            e.returnValue = '';
+          }
+        };
 
         window.addEventListener('online', handleOnline);
         window.addEventListener('offline', handleOffline);
         window.addEventListener('keydown', handleKeyDown);
+        window.addEventListener('beforeunload', handleBeforeUnload);
 
         return () => {
           window.removeEventListener('online', handleOnline);
           window.removeEventListener('offline', handleOffline);
           window.removeEventListener('keydown', handleKeyDown);
+          window.removeEventListener('beforeunload', handleBeforeUnload);
         };
       }, []);
 
@@ -17832,6 +17997,33 @@ function App() {
 
       const handleQuickPay = (item) => {
         setQuickActionModalCase(item);
+      };
+
+      const markVisitPendingRetry = (upd, reason, activityInfo) => {
+        if (!upd || !upd.id) return;
+        pendingRetriesRef.current[upd.id] = { upd, reason, activityInfo };
+        setPendingRetryCount(Object.keys(pendingRetriesRef.current).length);
+      };
+
+      const clearVisitPendingRetry = (visitId) => {
+        if (!visitId || !pendingRetriesRef.current[visitId]) return;
+        delete pendingRetriesRef.current[visitId];
+        setPendingRetryCount(Object.keys(pendingRetriesRef.current).length);
+      };
+
+      const retryPendingUpdates = async () => {
+        const items = Object.values(pendingRetriesRef.current || {});
+        if (items.length === 0) return;
+        let allSucceeded = true;
+        for (const item of items) {
+          const res = await safeUpdateVisit(item.upd, item.reason, item.activityInfo);
+          if (!res || !res.ok || res.offline) {
+            allSucceeded = false;
+          }
+        }
+        if (allSucceeded) {
+          window.notifySuccess('تمت مزامنة جميع التعديلات المعلقة مع السيرفر بنجاح!');
+        }
       };
 
       const safeUpdateVisit = async (upd, reason = 'general', activityInfo = null) => {
@@ -17845,6 +18037,15 @@ function App() {
         }
 
         const cleanUpd = stripUndefinedDeep(upd);
+        try {
+          const jsonStr = JSON.stringify(cleanUpd);
+          const approxBytes = typeof Blob !== 'undefined' ? new Blob([jsonStr]).size : jsonStr.length * 2;
+          if (approxBytes > 800000 && !sizeWarnedVisitsRef.current.has(cleanUpd.id)) {
+            sizeWarnedVisitsRef.current.add(cleanUpd.id);
+            window.notifyWarning('تنبيه: حجم بيانات هذه الزيارة اقترب من الحد الأقصى للسيرفر. يُنصح بعدم دمج زيارات إضافية داخلها.');
+          }
+        } catch(e) {}
+
         const baseVisit = (allVisitsRef.current || []).find(v => v.id === cleanUpd.id) || null;
         const visitRef = db.collection('visits').doc(cleanUpd.id);
         const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
@@ -17862,10 +18063,14 @@ function App() {
             churches: baseVisit ? mergeVisitChurches(baseVisit, cleanUpd, baseVisit) : (cleanUpd.churches || []),
             updatedAt: Date.now()
           });
+          markVisitPendingRetry(cleanUpd, reason, activityInfo);
           setSyncStatus('error');
           visitRef.set(offlineDoc)
             .then(() => {
-              setSyncStatus('synced');
+              clearVisitPendingRetry(cleanUpd.id);
+              if (Object.keys(pendingRetriesRef.current).length === 0) {
+                setSyncStatus('synced');
+              }
               recordAudit();
               if (typeof BackupService !== 'undefined') {
                 BackupService.notifyDataChanged(db, allVisitsRef.current);
@@ -17911,7 +18116,8 @@ function App() {
             transaction.set(visitRef, finalDoc);
           });
 
-          setSyncStatus('synced');
+          clearVisitPendingRetry(cleanUpd.id);
+          setSyncStatus(Object.keys(pendingRetriesRef.current).length > 0 ? 'error' : 'synced');
           recordAudit();
           if (typeof BackupService !== 'undefined') {
             BackupService.notifyDataChanged(db, allVisitsRef.current);
@@ -17921,6 +18127,7 @@ function App() {
           console.warn("safeUpdateVisit transaction error:", err);
 
           if (err && (err.code === 'permission-denied' || err.code === 'unauthenticated')) {
+            markVisitPendingRetry(cleanUpd, reason, activityInfo);
             setSyncStatus('error');
             window.notifyError('تعذر الحفظ: السيرفر رفض التعديل لعدم توفر الصلاحية أو انتهاء جلسة الدخول. يرجى تسجيل الخروج ثم الدخول مجدداً.');
             return { ok: false, error: err };
@@ -17938,7 +18145,8 @@ function App() {
               updatedAt: Date.now()
             });
             await visitRef.set(fallbackDoc);
-            setSyncStatus('synced');
+            clearVisitPendingRetry(cleanUpd.id);
+            setSyncStatus(Object.keys(pendingRetriesRef.current).length > 0 ? 'error' : 'synced');
             recordAudit();
             if (typeof BackupService !== 'undefined') {
               BackupService.notifyDataChanged(db, allVisitsRef.current);
@@ -17946,11 +18154,12 @@ function App() {
             return { ok: true, offline: false };
           } catch (fallbackErr) {
             console.error("safeUpdateVisit fallback failed:", fallbackErr);
+            markVisitPendingRetry(cleanUpd, reason, activityInfo);
             setSyncStatus('error');
             if (fallbackErr && (fallbackErr.code === 'permission-denied' || fallbackErr.code === 'unauthenticated')) {
               window.notifyError('تعذر الحفظ: السيرفر رفض التعديل لعدم توفر الصلاحية أو انتهاء جلسة الدخول.');
             } else {
-              window.notifyError('فشل حفظ التعديلات على السيرفر. يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.');
+              window.notifyError('فشل حفظ التعديلات على السيرفر. يمكنك الضغط على شارة "إعادة المحاولة" في الأعلى بعد التأكد من الإنترنت.');
             }
             return { ok: false, error: fallbackErr };
           }
@@ -18141,10 +18350,20 @@ function App() {
                            <span>👁️</span> للاطلاع فقط
                         </div>
                      )}
-                     <div className="hidden sm:flex items-center text-[10px] sm:text-xs font-medium px-2 py-0.5 rounded bg-[#001f4c] text-blue-200">
+                     <div className="flex items-center text-[10px] sm:text-xs font-medium px-2 py-0.5 rounded bg-[#001f4c] text-blue-200">
                        {!isReadOnly && syncStatus === 'syncing' && <><CloudUpload size={12} className="ml-1 animate-pulse" /><span>جاري الحفظ...</span></>}
-                       {!isReadOnly && syncStatus === 'synced' && <><Cloud size={12} className="ml-1 text-green-400" /><span>تم الحفظ</span></>}
-                       {!isReadOnly && syncStatus === 'error' && <><CloudOff size={12} className="ml-1 text-red-400" /><span>غير متصل</span></>}
+                       {!isReadOnly && syncStatus === 'synced' && pendingRetryCount === 0 && <><Cloud size={12} className="ml-1 text-green-400" /><span className="hidden sm:inline">تم الحفظ</span></>}
+                       {!isReadOnly && (syncStatus === 'error' || pendingRetryCount > 0) && (
+                         <button
+                           type="button"
+                           onClick={retryPendingUpdates}
+                           className="flex items-center gap-1 text-red-300 hover:text-white bg-red-600/30 hover:bg-red-600/60 px-1.5 py-0.5 rounded transition-colors"
+                           title="اضغط لإعادة محاولة مزامنة التعديلات المعلقة"
+                         >
+                           <CloudOff size={12} className="text-red-300" />
+                           <span>{pendingRetryCount > 0 ? `معلق (${pendingRetryCount}) - إعادة` : 'فشل الحفظ - إعادة'}</span>
+                         </button>
+                       )}
                      </div>
                   </div>
                </div>
@@ -18341,7 +18560,7 @@ function App() {
              {activeTab === 'execution' && (
                 <ExecutionPage 
                    allVisits={allVisits.filter(v => !v.isDeleted)} 
-                   onUpdateVisit={(upd) => safeUpdateVisit(upd, 'execution')} 
+                   onUpdateVisit={(upd, activityInfo = null) => safeUpdateVisit(upd, 'execution', activityInfo)} 
                    onExport={openExportModal} 
                 />
              )}
@@ -18373,7 +18592,7 @@ function App() {
              )}
              {activeTab === 'archiveDetails' && viewingArchive && (
                 <ArchiveDetails 
-                   visit={viewingArchive} onExport={openExportModal} onUpdateVisit={(upd) => { setViewingArchive(upd); safeUpdateVisit(upd, 'archive'); }} 
+                   visit={viewingArchive} onExport={openExportModal} onUpdateVisit={async (upd, activityInfo = null) => { const res = await safeUpdateVisit(upd, 'archive', activityInfo); if (res && res.ok) setViewingArchive(upd); return res; }} 
                    onBack={() => { setViewingArchive(null); setActiveTab('archive'); }} 
                    onEditVisit={() => handleEditVisit(viewingArchive)}
                    onEditVisitSchedule={setEditingVisitSchedule}
@@ -18399,7 +18618,7 @@ function App() {
            {showUnifyNamesModal && (
               <UnifyNamesModal
                 allVisits={allVisits}
-                onUpdateVisit={(upd) => safeUpdateVisit(upd, 'unifyNames')}
+                onUpdateVisit={(upd, activityInfo = null) => safeUpdateVisit(upd, 'unifyNames', activityInfo)}
                 onClose={() => setShowUnifyNamesModal(false)}
               />
             )}
@@ -18451,14 +18670,20 @@ function App() {
            {editingVisitSchedule && (
              <EditVisitScheduleModal
                visit={editingVisitSchedule}
-               onSave={(upd) => {
-                 safeUpdateVisit(upd, 'editVisitSchedule');
-                 if (viewingArchive && viewingArchive.id === upd.id) {
-                   setViewingArchive(upd);
+               onSave={async (upd) => {
+                 const res = await safeUpdateVisit(upd, 'editVisitSchedule', {
+                   action: 'تعديل جدول النزلة',
+                   details: `تعديل بيانات ومواعيد أقساط زيارة (${upd.location || upd.date || upd.id}).`
+                 });
+                 if (res && res.ok) {
+                   if (viewingArchive && viewingArchive.id === upd.id) {
+                     setViewingArchive(upd);
+                   }
+                   if (currentVisitId === upd.id) {
+                     setData(upd);
+                   }
                  }
-                 if (currentVisitId === upd.id) {
-                   setData(upd);
-                 }
+                 return res;
                }}
                onClose={() => setEditingVisitSchedule(null)}
                onOpenFullEdit={(v) => {
@@ -18549,7 +18774,7 @@ function App() {
            {showAddLegacyModal && (
              <AddLegacyProjectModal
                allVisits={allVisits}
-               onUpdateVisit={(upd) => safeUpdateVisit(upd, 'addLegacyProject')}
+               onUpdateVisit={(upd, activityInfo = null) => safeUpdateVisit(upd, 'addLegacyProject', activityInfo)}
                onOpenImportExcel={() => {
                  setShowAddLegacyModal(false);
                  setShowImportLegacyModal(true);
@@ -18564,7 +18789,7 @@ function App() {
                allVisits={allVisits}
                currentUser={currentUser}
                onlineCollaborators={onlineCollaborators}
-               onUpdateVisit={(upd) => safeUpdateVisit(upd, 'importLegacyExcel')}
+               onUpdateVisit={(upd, activityInfo = null) => safeUpdateVisit(upd, 'importLegacyExcel', activityInfo)}
                onOpenManualEntry={() => {
                  setShowImportLegacyModal(false);
                  setShowAddLegacyModal(true);
@@ -18687,7 +18912,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796023230752";
+      const CLIENT_BUILD_ID = "1796024540214";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
