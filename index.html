@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796029380127" />
+  <meta name="app-build-id" content="1796641477383" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -119,17 +119,68 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     
     const getChurchStats = (churchLoc) => {
         let totalCases = 0;
+        let cancelledCases = 0;
         let totalValue = 0;
         let totalInst = 0;
         let totalGroups = (churchLoc.servantsGroups || []).length;
         (churchLoc.servantsGroups || []).forEach(sg => {
             (sg.cases || []).forEach(c => {
+                if (c.status === 'cancelled') {
+                  cancelledCases++;
+                  return;
+                }
                 totalCases++;
                 totalValue += (parseFloat(c.projectValue) || 0);
                 totalInst += (parseFloat(c.installmentAmount) || 0);
             });
         });
-        return { totalCases, totalValue, totalInst, totalGroups };
+        return { totalCases, cancelledCases, totalValue, totalInst, totalGroups };
+    };
+
+    const summarizeChurchesFinancials = (churches) => {
+        let totalCases = 0;
+        let cancelledCases = 0;
+        let executedCasesCount = 0;
+        let totalApprovedValue = 0;
+        let totalExecutedValue = 0;
+        let totalInst = 0;
+        let totalGroups = 0;
+
+        (churches || []).forEach(ch => {
+            totalGroups += (ch.servantsGroups || []).length;
+            (ch.servantsGroups || []).forEach(sg => {
+                (sg.cases || []).forEach(c => {
+                    if (c.status === 'cancelled') {
+                      cancelledCases++;
+                      return;
+                    }
+                    totalCases++;
+                    const val = parseFloat(c.projectValue) || 0;
+                    const execVal = parseFloat(c.executedProjectValue) || val;
+                    const inst = parseFloat(c.installmentAmount) || 0;
+                    const execInst = parseFloat(c.executedInstallmentAmount) || inst;
+
+                    totalApprovedValue += val;
+                    if (c.status === 'executed') {
+                      executedCasesCount++;
+                      totalExecutedValue += execVal;
+                      totalInst += execInst;
+                    } else {
+                      totalInst += inst;
+                    }
+                });
+            });
+        });
+
+        return {
+            totalCases,
+            cancelledCases,
+            executedCasesCount,
+            totalApprovedValue,
+            totalExecutedValue,
+            totalInst,
+            totalGroups
+        };
     };
 
     const formatNumber = (num) => {
@@ -954,6 +1005,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         aoa.push(headers);
         
         let grandTotalProjects = 0;
+        let grandTotalCancelled = 0;
         let grandTotalApprovedValue = 0;
         let grandTotalExecutedValue = 0;
         let grandTotalApprovedInstallments = 0;
@@ -1006,11 +1058,15 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
               ]);
               
               churchSerial++;
-              grandTotalProjects++;
-              grandTotalApprovedValue += projectVal;
-              if (isExec && typeof execVal === 'number') grandTotalExecutedValue += execVal;
-              grandTotalApprovedInstallments += instVal;
-              if (isExec && typeof execInstVal === 'number') grandTotalExecutedInstallments += execInstVal;
+              if (c.status === 'cancelled') {
+                grandTotalCancelled++;
+              } else {
+                grandTotalProjects++;
+                grandTotalApprovedValue += projectVal;
+                if (isExec && typeof execVal === 'number') grandTotalExecutedValue += execVal;
+                grandTotalApprovedInstallments += instVal;
+                if (isExec && typeof execInstVal === 'number') grandTotalExecutedInstallments += execInstVal;
+              }
             });
           });
           // Add a divider row if it's not the last church and this church had cases
@@ -1028,7 +1084,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         aoa.push([
           'الإجمالي',
           '', '', '', '', '', '', '', '', '',
-          grandTotalProjects + ' مشروع',
+          grandTotalCancelled > 0
+            ? `${grandTotalProjects} مشروع (+ ${grandTotalCancelled} ملغي)`
+            : `${grandTotalProjects} مشروع`,
           grandTotalApprovedValue,
           grandTotalExecutedValue,
           grandTotalApprovedInstallments,
@@ -2705,35 +2763,16 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
 
           {/* OVERALL VISIT SUMMARY BAR */}
           {(() => {
-              let totalProjects = 0;
-              let totalApprovedValue = 0;
-              let totalExecutedValue = 0;
-              let executedProjectsCount = 0;
-              let totalInstallments = 0;
-              let totalGroups = 0;
-              let totalChurches = filteredChurches.length;
-              
-              filteredChurches.forEach(ch => {
-                  totalGroups += (ch.servantsGroups || []).length;
-                  (ch.servantsGroups || []).forEach(sg => {
-                      (sg.cases || []).forEach(c => {
-                          totalProjects++;
-                          const val = parseFloat(c.projectValue) || 0;
-                          const execVal = parseFloat(c.executedProjectValue) || val;
-                          const inst = parseFloat(c.installmentAmount) || 0;
-                          const execInst = parseFloat(c.executedInstallmentAmount) || inst;
-                          
-                          totalApprovedValue += val;
-                          if (c.status === 'executed') {
-                            executedProjectsCount++;
-                            totalExecutedValue += execVal;
-                            totalInstallments += execInst;
-                          } else {
-                            totalInstallments += inst;
-                          }
-                      });
-                  });
-              });
+              const {
+                totalCases: totalProjects,
+                cancelledCases: cancelledProjectsCount,
+                totalApprovedValue,
+                totalExecutedValue,
+                executedCasesCount: executedProjectsCount,
+                totalInst: totalInstallments,
+                totalGroups
+              } = summarizeChurchesFinancials(filteredChurches);
+              const totalChurches = filteredChurches.length;
 
               return (
                  <div className="bg-[#002f6c]/5 rounded-xl border border-[#002f6c]/20 p-4 mb-6 flex flex-wrap gap-4 items-center justify-between">
@@ -2749,7 +2788,12 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                            <span className="text-lg">📊</span>
                            <div className="flex flex-col">
                               <span className="text-[11px] text-gray-500 font-medium">إجمالي الحالات</span>
-                              <span className="font-bold text-[#002f6c] text-sm"><span className="font-sans">{formatNumber(totalProjects)}</span> مشروع</span>
+                              <span className="font-bold text-[#002f6c] text-sm">
+                                <span className="font-sans">{formatNumber(totalProjects)}</span> مشروع
+                                {cancelledProjectsCount > 0 && (
+                                  <span className="text-[11px] font-bold text-rose-600 font-sans mr-1">(+ {formatNumber(cancelledProjectsCount)} ملغي)</span>
+                                )}
+                              </span>
                            </div>
                         </div>
                         <div className="bg-white px-3.5 py-2 rounded-lg shadow-sm border border-amber-200 bg-amber-50/40 flex items-center gap-2">
@@ -3004,10 +3048,11 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                         acc.totalChurches += 1;
                         acc.totalGroups += s.totalGroups;
                         acc.totalCases += s.totalCases;
+                        acc.cancelledCases += s.cancelledCases;
                         acc.totalValue += s.totalValue;
                         acc.totalInst += s.totalInst;
                         return acc;
-                    }, {totalChurches: 0, totalGroups: 0, totalCases: 0, totalValue: 0, totalInst: 0});
+                    }, {totalChurches: 0, totalGroups: 0, totalCases: 0, cancelledCases: 0, totalValue: 0, totalInst: 0});
                     
                     const regionVisitNum = (data.regionVisitNumbers && data.regionVisitNumbers[regionName]) || churchesInRegion.find(c => c.regionVisitNumber)?.regionVisitNumber || '';
                     return (
@@ -3061,6 +3106,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                        </span>
                                        <span className="bg-white text-[#d4af37] border border-[#d4af37]/30 px-3 py-1 rounded-full text-xs font-bold shadow-sm whitespace-nowrap">
                                           📊 <span className="font-sans">{formatNumber(regionStats.totalCases)}</span> مشاريع
+                                          {regionStats.cancelledCases > 0 && (
+                                            <span className="text-rose-600 font-sans mr-1">(+ {formatNumber(regionStats.cancelledCases)} ملغي)</span>
+                                          )}
                                        </span>
                                        <span className="bg-white text-green-700 border border-green-200 px-3 py-1 rounded-full text-xs font-bold shadow-sm whitespace-nowrap">
                                           💰 <span className="font-sans">{formatNumber(regionStats.totalValue)}</span> ج.م
@@ -3110,6 +3158,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                               </span>
                               <span className="bg-white text-[#d4af37] border border-[#d4af37]/30 px-3 py-1 rounded-full text-xs font-bold shadow-sm whitespace-nowrap">
                                  📊 <span className="font-sans">{formatNumber(stats.totalCases)}</span> مشاريع
+                                 {stats.cancelledCases > 0 && (
+                                   <span className="text-rose-600 font-sans mr-1">(+ {formatNumber(stats.cancelledCases)} ملغي)</span>
+                                 )}
                               </span>
                               <span className="bg-white text-green-700 border border-green-200 px-3 py-1 rounded-full text-xs font-bold shadow-sm whitespace-nowrap">
                                  💰 <span className="font-sans">{formatNumber(stats.totalValue)}</span> ج.م
@@ -3330,7 +3381,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {allVisits.map(visit => {
                const churchesCount = (visit.churches||[]).length;
-               const casesCount = (visit.churches||[]).reduce((sum, ch) => sum + (ch.servantsGroups||[]).reduce((s2, sg) => s2 + (sg.cases||[]).length, 0), 0);
+               const { totalCases: casesCount, cancelledCases: cancelledCount } = summarizeChurchesFinancials(visit.churches);
                return (
                  <div key={visit.id} onClick={() => onViewDetails(visit)} className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 cursor-pointer hover:shadow-md hover:border-[#002f6c]/30 transition-all group">
                     <div className="flex justify-between items-start mb-3">
@@ -3343,7 +3394,12 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                     </div>
                     <div className="flex gap-4 text-sm text-gray-600 mt-4 pt-4 border-t border-gray-50">
                        <div>كنائس: <span className="font-bold font-sans text-gray-900">{formatNumber(churchesCount)}</span></div>
-                       <div>حالات: <span className="font-bold font-sans text-gray-900">{formatNumber(casesCount)}</span></div>
+                       <div>
+                         حالات: <span className="font-bold font-sans text-gray-900">{formatNumber(casesCount)}</span>
+                         {cancelledCount > 0 && (
+                           <span className="text-xs font-bold text-rose-600 font-sans mr-1">(+ {formatNumber(cancelledCount)} ملغي)</span>
+                         )}
+                       </div>
                     </div>
                  </div>
                );
@@ -3531,7 +3587,14 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           return { ...ch, servantsGroups: filteredGroups };
       }).filter(Boolean);
 
-      let totalCases = 0, totalApprovedValue = 0, totalExecutedValue = 0, executedCasesCount = 0, totalInst = 0;
+      const {
+        totalCases,
+        cancelledCases,
+        totalApprovedValue,
+        totalExecutedValue,
+        executedCasesCount,
+        totalInst
+      } = summarizeChurchesFinancials(filteredChurches);
       const churchesCount = filteredChurches.length;
       
       const serialMap = {};
@@ -3540,27 +3603,6 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
          (ch.servantsGroups || []).forEach(sg => {
              (sg.cases || []).forEach(c => {
                  serialMap[c.id] = s++;
-             });
-         });
-      });
-
-      filteredChurches.forEach(ch => {
-         (ch.servantsGroups || []).forEach(sg => {
-             (sg.cases || []).forEach(c => {
-                 totalCases++;
-                 const val = parseFloat(c.projectValue) || 0;
-                 const execVal = parseFloat(c.executedProjectValue) || val;
-                 const inst = parseFloat(c.installmentAmount) || 0;
-                 const execInst = parseFloat(c.executedInstallmentAmount) || inst;
-                 
-                 totalApprovedValue += val;
-                 if (c.status === 'executed') {
-                   executedCasesCount++;
-                   totalExecutedValue += execVal;
-                   totalInst += execInst;
-                 } else {
-                   totalInst += inst;
-                 }
              });
          });
       });
@@ -3977,7 +4019,12 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
                <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm text-center">
                   <div className="text-xs text-gray-500 mb-1">إجمالي الحالات</div>
-                  <div className="text-xl font-bold text-[#002f6c] font-sans">{formatNumber(totalCases)}</div>
+                  <div className="text-xl font-bold text-[#002f6c] font-sans">
+                    {formatNumber(totalCases)}
+                    {cancelledCases > 0 && (
+                      <span className="text-[11px] font-bold text-rose-600 mr-1">(+ {formatNumber(cancelledCases)} ملغي)</span>
+                    )}
+                  </div>
                </div>
                <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm text-center">
                   <div className="text-xs text-gray-500 mb-1">عدد الكنائس</div>
@@ -4209,10 +4256,11 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                         acc.totalChurches += 1;
                         acc.totalGroups += s.totalGroups;
                         acc.totalCases += s.totalCases;
+                        acc.cancelledCases += s.cancelledCases;
                         acc.totalValue += s.totalValue;
                         acc.totalInst += s.totalInst;
                         return acc;
-                    }, {totalChurches: 0, totalGroups: 0, totalCases: 0, totalValue: 0, totalInst: 0});
+                    }, {totalChurches: 0, totalGroups: 0, totalCases: 0, cancelledCases: 0, totalValue: 0, totalInst: 0});
                     
                     const regionVisitNum = (visit.regionVisitNumbers && visit.regionVisitNumbers[regionName]) || churchesInRegion.find(c => c.regionVisitNumber)?.regionVisitNumber || '';
                     return (
@@ -4266,6 +4314,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                        </span>
                                        <span className="bg-white text-[#d4af37] border border-[#d4af37]/30 px-3 py-1 rounded-full text-xs font-bold shadow-sm whitespace-nowrap">
                                           📊 <span className="font-sans">{formatNumber(regionStats.totalCases)}</span> مشاريع
+                                          {regionStats.cancelledCases > 0 && (
+                                            <span className="text-rose-600 font-sans mr-1">(+ {formatNumber(regionStats.cancelledCases)} ملغي)</span>
+                                          )}
                                        </span>
                                        <span className="bg-white text-green-700 border border-green-200 px-3 py-1 rounded-full text-xs font-bold shadow-sm whitespace-nowrap">
                                           💰 <span className="font-sans">{formatNumber(regionStats.totalValue)}</span> ج.م
@@ -4332,6 +4383,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                    </span>
                                    <span className="bg-white text-[#d4af37] border border-[#d4af37]/30 px-2 py-0.5 rounded-full text-xs font-bold shadow-sm whitespace-nowrap">
                                       📊 <span className="font-sans">{formatNumber(stats.totalCases)}</span> مشاريع
+                                      {stats.cancelledCases > 0 && (
+                                        <span className="text-rose-600 font-sans mr-1">(+ {formatNumber(stats.cancelledCases)} ملغي)</span>
+                                      )}
                                    </span>
                                    <span className="bg-white text-green-700 border border-green-200 px-2 py-0.5 rounded-full text-xs font-bold shadow-sm whitespace-nowrap">
                                       💰 <span className="font-sans">{formatNumber(stats.totalValue)}</span> ج.م
@@ -4463,12 +4517,13 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                {(ch.servantsGroups||[]).map(sg => (
                                   (sg.cases||[]).map(c => {
                                      const isExec = c.status === 'executed';
+                                     const isCancelled = c.status === 'cancelled';
                                      const hasValDiff = isExec && c.executedProjectValue && c.executedProjectValue !== c.projectValue;
                                      const hasInstDiff = isExec && c.executedInstallmentAmount && c.executedInstallmentAmount !== c.installmentAmount;
                                      const hasTypeDiff = isExec && c.executedProjectType && c.executedProjectType !== c.projectType;
 
                                      return (
-                                     <tr key={c.id} className="hover:bg-blue-50/50 transition-colors">
+                                     <tr key={c.id} className={isCancelled ? "bg-rose-50/30 opacity-75 hover:bg-rose-50/50 transition-colors" : "hover:bg-blue-50/50 transition-colors"}>
                                         <td className="px-3 py-3 text-center font-sans text-gray-500 font-bold">{formatNumber(serialMap[c.id])}</td>
                                         <td className="px-3 py-3 text-gray-600 truncate max-w-[120px]" title={sg.servantsNames}>{sg.servantsNames || '-'}</td>
                                         <td className="px-3 py-3 font-medium text-gray-900">
@@ -4497,7 +4552,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                               <span className="block text-[11px] text-gray-400 line-through">{formatNumber(c.projectValue)}</span>
                                             </div>
                                           ) : (
-                                            <span className="font-semibold text-[#002f6c]">{formatNumber(c.executedProjectValue || c.projectValue)}</span>
+                                            <span className={isCancelled ? "font-semibold text-gray-400 line-through" : "font-semibold text-[#002f6c]"}>{formatNumber(c.executedProjectValue || c.projectValue)}</span>
                                           )}
                                         </td>
                                         <td className="px-3 py-3 text-center font-sans">
@@ -4507,7 +4562,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                               <span className="block text-[11px] text-gray-400 line-through">{formatNumber(c.installmentAmount)}</span>
                                             </div>
                                           ) : (
-                                            <span className="font-semibold text-green-700">{formatNumber(c.executedInstallmentAmount || c.installmentAmount)}</span>
+                                            <span className={isCancelled ? "font-semibold text-gray-400 line-through" : "font-semibold text-green-700"}>{formatNumber(c.executedInstallmentAmount || c.installmentAmount)}</span>
                                           )}
                                         </td>
                                         <td className="px-3 py-3 text-gray-500 text-xs">
@@ -4565,12 +4620,13 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                         {(ch.servantsGroups||[]).map(sg => (
                           (sg.cases||[]).map(c => {
                             const isExec = c.status === 'executed';
+                            const isCancelled = c.status === 'cancelled';
                             const hasValDiff = isExec && c.executedProjectValue && c.executedProjectValue !== c.projectValue;
                             const hasInstDiff = isExec && c.executedInstallmentAmount && c.executedInstallmentAmount !== c.installmentAmount;
                             const hasTypeDiff = isExec && c.executedProjectType && c.executedProjectType !== c.projectType;
 
                             return (
-                              <div key={c.id} className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm space-y-3">
+                              <div key={c.id} className={isCancelled ? "bg-rose-50/40 opacity-80 rounded-2xl p-4 border border-rose-200 shadow-sm space-y-3" : "bg-white rounded-2xl p-4 border border-gray-200 shadow-sm space-y-3"}>
                                 <div className="flex justify-between items-start gap-2">
                                   <div>
                                     <div className="flex items-center gap-1.5">
@@ -4596,13 +4652,13 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                 <div className="grid grid-cols-2 gap-2 text-center bg-gray-50 p-2.5 rounded-xl border border-gray-100 text-xs">
                                   <div>
                                     <div className="text-[10px] text-gray-500">القيمة المنفذة</div>
-                                    <div className="font-bold font-sans text-emerald-700 mt-0.5">
+                                    <div className={`font-bold font-sans mt-0.5 ${isCancelled ? 'text-gray-400 line-through' : 'text-emerald-700'}`}>
                                       {formatNumber(c.executedProjectValue || c.projectValue)} ج.م
                                     </div>
                                   </div>
                                   <div>
                                     <div className="text-[10px] text-gray-500">القسط الشهري</div>
-                                    <div className="font-bold font-sans text-amber-800 mt-0.5">
+                                    <div className={`font-bold font-sans mt-0.5 ${isCancelled ? 'text-gray-400 line-through' : 'text-amber-800'}`}>
                                       {formatNumber(c.executedInstallmentAmount || c.installmentAmount)} ج.م
                                     </div>
                                   </div>
@@ -4681,9 +4737,17 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                               </button>
                             </div>
                           )}
-                          <span className="text-xs font-bold text-gray-600 bg-white border border-gray-200 px-3 py-1 rounded-full shadow-xs">
-                            📊 <span className="font-sans text-[#002f6c]">{formatNumber((ch.servantsGroups || []).reduce((s, g) => s + (g.cases || []).length, 0))}</span> حالة مسجلة
-                          </span>
+                          {(() => {
+                            const chFooterStats = getChurchStats(ch);
+                            return (
+                              <span className="text-xs font-bold text-gray-600 bg-white border border-gray-200 px-3 py-1 rounded-full shadow-xs">
+                                📊 <span className="font-sans text-[#002f6c]">{formatNumber(chFooterStats.totalCases)}</span> حالة مسجلة
+                                {chFooterStats.cancelledCases > 0 && (
+                                  <span className="text-rose-600 font-sans mr-1">(+ {formatNumber(chFooterStats.cancelledCases)} ملغي)</span>
+                                )}
+                              </span>
+                            );
+                          })()}
                         </div>
                       </div>
 
@@ -5096,13 +5160,19 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       });
 
       // Status Counts
-      const statusCounts = { all: 0, initial: 0, executed: 0, cancelled: 0 };
+      const statusCounts = { all: 0, activeTotal: 0, initial: 0, executed: 0, cancelled: 0 };
       allCasesMeta.forEach(m => {
         statusCounts.all++;
         const st = m.caseObj.status || 'initial';
-        if (st === 'executed') statusCounts.executed++;
-        else if (st === 'cancelled') statusCounts.cancelled++;
-        else statusCounts.initial++;
+        if (st === 'executed') {
+          statusCounts.executed++;
+          statusCounts.activeTotal++;
+        } else if (st === 'cancelled') {
+          statusCounts.cancelled++;
+        } else {
+          statusCounts.initial++;
+          statusCounts.activeTotal++;
+        }
       });
 
       // Filtered Churches & Cases
@@ -5132,12 +5202,13 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         return { ...ch, servantsGroups: filteredGroups };
       }).filter(Boolean);
 
-      // Financial Metrics
+      // Financial Metrics (excluding cancelled cases)
       let totalApprovedValue = 0;
       let totalExecutedValue = 0;
       let totalInstallments = 0;
       allCasesMeta.forEach(m => {
         const c = m.caseObj;
+        if (c.status === 'cancelled') return;
         const val = parseFloat(c.projectValue) || 0;
         const execVal = parseFloat(c.executedProjectValue) || val;
         const inst = parseFloat(c.installmentAmount) || 0;
@@ -5152,7 +5223,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         }
       });
 
-      const executionPercentage = statusCounts.all > 0 ? Math.round((statusCounts.executed / statusCounts.all) * 100) : 0;
+      const executionPercentage = statusCounts.activeTotal > 0 ? Math.round((statusCounts.executed / statusCounts.activeTotal) * 100) : 0;
 
       // Unique Filter Options
       const uniqueRegions = Array.from(new Set((currentVisit.churches || []).map(ch => ch.regionName).filter(Boolean))).sort();
@@ -5306,9 +5377,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         setSelectedCaseIds(newSel);
       };
 
-      // Bulk action triggers
+      // Bulk action triggers (only initial cases, never overwrite cancelled)
       const triggerApproveEntireVisit = () => {
-        const pending = allCasesMeta.filter(m => (m.caseObj.status || 'initial') !== 'executed');
+        const pending = allCasesMeta.filter(m => (m.caseObj.status || 'initial') === 'initial');
         if (pending.length === 0) {
           alert('جميع حالات هذه الزيارة معتمدة ومنفذة بالفعل!');
           return;
@@ -5320,7 +5391,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       };
 
       const triggerApproveRegion = (regionName) => {
-        const pending = allCasesMeta.filter(m => m.regionName === regionName && (m.caseObj.status || 'initial') !== 'executed');
+        const pending = allCasesMeta.filter(m => m.regionName === regionName && (m.caseObj.status || 'initial') === 'initial');
         if (pending.length === 0) {
           alert(`جميع حالات منطقة ${regionName} معتمدة ومنفذة بالفعل!`);
           return;
@@ -5332,7 +5403,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       };
 
       const triggerApproveChurch = (churchId, churchName) => {
-        const pending = allCasesMeta.filter(m => m.churchId === churchId && (m.caseObj.status || 'initial') !== 'executed');
+        const pending = allCasesMeta.filter(m => m.churchId === churchId && (m.caseObj.status || 'initial') === 'initial');
         if (pending.length === 0) {
           alert(`جميع حالات كنيسة ${churchName} معتمدة ومنفذة بالفعل!`);
           return;
@@ -5344,7 +5415,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       };
 
       const triggerApproveSelected = () => {
-        const selectedMetas = allCasesMeta.filter(m => selectedCaseIds[m.caseObj.id] && (m.caseObj.status || 'initial') !== 'executed');
+        const selectedMetas = allCasesMeta.filter(m => selectedCaseIds[m.caseObj.id] && (m.caseObj.status || 'initial') === 'initial');
         if (selectedMetas.length === 0) {
           alert('يرجى تحديد حالات بانتظار الاعتماد لتنفيذها.');
           return;
@@ -5459,7 +5530,12 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
               <span className="text-xs font-semibold text-gray-500">إجمالي الحالات</span>
               <div className="flex items-baseline justify-between mt-2">
-                <span className="text-2xl font-black text-[#002f6c] font-sans">{formatNumber(statusCounts.all)}</span>
+                <div>
+                  <span className="text-2xl font-black text-[#002f6c] font-sans">{formatNumber(statusCounts.activeTotal)}</span>
+                  {statusCounts.cancelled > 0 && (
+                    <span className="text-[11px] font-bold text-rose-600 font-sans mr-1">(+ {formatNumber(statusCounts.cancelled)} ملغي)</span>
+                  )}
+                </div>
                 <span className="text-xs text-gray-400">مشروع</span>
               </div>
             </div>
@@ -5666,7 +5742,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                 return Object.entries(groupedByRegion).map(([regionName, churchesInReg]) => {
                   // Region cases
                   const regMetas = allCasesMeta.filter(m => m.regionName === regionName);
-                  const regPending = regMetas.filter(m => (m.caseObj.status || 'initial') !== 'executed');
+                  const regActive = regMetas.filter(m => (m.caseObj.status || 'initial') !== 'cancelled');
+                  const regCancelled = regMetas.length - regActive.length;
+                  const regPending = regMetas.filter(m => (m.caseObj.status || 'initial') === 'initial');
                   const regExecuted = regMetas.filter(m => m.caseObj.status === 'executed');
 
                   const regStats = churchesInReg.reduce((acc, ch) => {
@@ -5691,7 +5769,10 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                             {formatNumber(regStats.totalChurches)} كنائس
                           </span>
                           <span className="bg-white text-emerald-700 border border-emerald-200 px-3 py-1 rounded-full text-xs font-bold shadow-sm font-sans">
-                            {formatNumber(regExecuted.length)} منفذ / {formatNumber(regMetas.length)} إجمالي
+                            {formatNumber(regExecuted.length)} منفذ / {formatNumber(regActive.length)} إجمالي
+                            {regCancelled > 0 && (
+                              <span className="text-rose-600 mr-1">(+ {formatNumber(regCancelled)} ملغي)</span>
+                            )}
                           </span>
                         </div>
 
@@ -5717,7 +5798,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                         <div className="p-4 sm:p-5 space-y-5 bg-gray-50/40">
                           {churchesInReg.map(ch => {
                             const chMetas = allCasesMeta.filter(m => m.churchId === ch.id);
-                            const chPending = chMetas.filter(m => (m.caseObj.status || 'initial') !== 'executed');
+                            const chActive = chMetas.filter(m => (m.caseObj.status || 'initial') !== 'cancelled');
+                            const chCancelled = chMetas.length - chActive.length;
+                            const chPending = chMetas.filter(m => (m.caseObj.status || 'initial') === 'initial');
                             const chExecuted = chMetas.filter(m => m.caseObj.status === 'executed');
 
                             return (
@@ -5732,7 +5815,10 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                     <h4 className="font-bold text-[#002f6c] text-base">{ch.churchName}</h4>
                                     {ch.villageName && <span className="text-xs text-gray-500 font-medium">({ch.villageName})</span>}
                                     <span className="bg-white text-emerald-700 border border-emerald-200 px-2.5 py-0.5 rounded-full text-xs font-bold font-sans">
-                                      {formatNumber(chExecuted.length)} منفذ من {formatNumber(chMetas.length)}
+                                      {formatNumber(chExecuted.length)} منفذ من {formatNumber(chActive.length)}
+                                      {chCancelled > 0 && (
+                                        <span className="text-rose-600 mr-1">(+ {formatNumber(chCancelled)} ملغي)</span>
+                                      )}
                                     </span>
                                   </div>
 
@@ -19265,7 +19351,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796029380127";
+      const CLIENT_BUILD_ID = "1796641477383";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
