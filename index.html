@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796641477383" />
+  <meta name="app-build-id" content="1796710900532" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -985,13 +985,13 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
 
 
     // --- EXPORT FUNCTION ---
-    const handleExportExcel = (visitData, options = { scope: 'full', targetRegion: '', targetChurchId: '', targetChurchObj: null }) => {
+    const handleExportExcel = (visitData, options = { scope: 'full', targetRegion: '', targetChurchId: '', targetChurchObj: null, includeCancelled: false }) => {
         if (typeof XLSX === 'undefined') {
           alert('مكتبة الإكسيل غير متوفرة.');
           return;
         }
         
-        const { scope, targetRegion, targetChurchId, targetChurchObj } = options;
+        const { scope, targetRegion, targetChurchId, targetChurchObj, includeCancelled = false } = options;
 
         const aoa = [];
         const headers = [
@@ -1023,6 +1023,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           let churchHasCases = false;
           (churchLoc.servantsGroups || []).forEach(sg => {
             (sg.cases || []).forEach(c => {
+              if (c.status === 'cancelled' && !includeCancelled) {
+                return;
+              }
               churchHasCases = true;
               const isExec = c.status === 'executed';
               const statusLabel = STATUS_CONFIG[c.status || 'initial']?.label || 'موافقة مبدئية';
@@ -1078,6 +1081,11 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         if (aoa.length === 1) { // Only headers
           alert('لا توجد بيانات للتصدير.');
           return;
+        }
+
+        // Trim trailing empty separator rows if the last church had no exported cases
+        while (aoa.length > 1 && aoa[aoa.length - 1].every(v => v === '')) {
+          aoa.pop();
         }
 
         // Final Summary Row
@@ -14231,6 +14239,7 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
       const [scope, setScope] = useState('full');
       const [selectedRegion, setSelectedRegion] = useState('');
       const [selectedChurchId, setSelectedChurchId] = useState('');
+      const [includeCancelled, setIncludeCancelled] = useState(false);
 
       const uniqueRegions = [...new Set((visit?.churches || []).map(ch => ch.regionName).filter(Boolean))];
       // Store unique church objects to show name + region (and village if any)
@@ -14252,7 +14261,8 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
              scope, 
              targetRegion: scope === 'region' ? selectedRegion : '',
              targetChurchId: scope === 'church' ? selectedChurchId : '',
-             targetChurchObj: churchData
+             targetChurchObj: churchData,
+             includeCancelled
          });
          onClose();
       };
@@ -14307,6 +14317,14 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
                        )}
                     </label>
                  </div>
+
+                 <label className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors mb-5 ${includeCancelled ? 'border-rose-300 bg-rose-50/50' : 'border-gray-200 hover:bg-gray-50'}`}>
+                    <input type="checkbox" checked={includeCancelled} onChange={(e) => setIncludeCancelled(e.target.checked)} className="w-4 h-4 rounded text-[#002f6c]" />
+                    <div className="flex flex-col">
+                       <span className="font-medium text-sm text-gray-800">تضمين الحالات الملغاة في الشيت</span>
+                       <span className="text-[11px] text-gray-500">افتراضياً يتم تصدير المشاريع السارية والمنفذة فقط</span>
+                    </div>
+                 </label>
 
                  <div className="flex gap-3 justify-end pt-2 border-t border-gray-100">
                     <button onClick={onClose} className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-md font-medium transition-colors">إلغاء</button>
@@ -19351,7 +19369,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796641477383";
+      const CLIENT_BUILD_ID = "1796710900532";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
