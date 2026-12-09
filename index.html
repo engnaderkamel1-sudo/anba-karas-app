@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796815365895" />
+  <meta name="app-build-id" content="1796816216476" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -208,6 +208,90 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const englishStr = String(str).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/,/g, '');
       const parsed = parseFloat(englishStr);
       return isNaN(parsed) ? '' : parsed;
+    };
+
+    const ARABIC_MONTHS = [
+      { value: '01', label: 'يناير (1)' },
+      { value: '02', label: 'فبراير (2)' },
+      { value: '03', label: 'مارس (3)' },
+      { value: '04', label: 'أبريل (4)' },
+      { value: '05', label: 'مايو (5)' },
+      { value: '06', label: 'يونيو (6)' },
+      { value: '07', label: 'يوليو (7)' },
+      { value: '08', label: 'أغسطس (8)' },
+      { value: '09', label: 'سبتمبر (9)' },
+      { value: '10', label: 'أكتوبر (10)' },
+      { value: '11', label: 'نوفمبر (11)' },
+      { value: '12', label: 'ديسمبر (12)' }
+    ];
+
+    const getCurrentYearMonth = () => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    };
+
+    const extractYearMonthParts = (dateStr) => {
+      const fallback = getCurrentYearMonth();
+      const raw = String(dateStr || '').trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+      const match = raw.match(/^(\d{4})[-/](\d{1,2})(?:[-/]\d{1,2})?/);
+      if (match) {
+        const y = match[1];
+        const mNum = Math.min(12, Math.max(1, parseInt(match[2], 10) || 1));
+        return { year: y, month: String(mNum).padStart(2, '0') };
+      }
+      const [fy, fm] = fallback.split('-');
+      return { year: fy, month: fm };
+    };
+
+    const formatPaymentMonthDisplay = (dateStr) => {
+      if (!dateStr) return '—';
+      const raw = String(dateStr).trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+      const match = raw.match(/^(\d{4})[-/](\d{1,2})(?:[-/]\d{1,2})?/);
+      if (!match) return dateStr;
+      const year = match[1];
+      const mIdx = parseInt(match[2], 10);
+      const found = ARABIC_MONTHS[mIdx - 1];
+      if (!found) return `${year}-${match[2]}`;
+      const monthName = found.label.split(' ')[0];
+      return `شهر ${mIdx} / ${year} (${monthName})`;
+    };
+
+    const ensureUniqueVisitEntityIds = (visit) => {
+      if (!visit || !Array.isArray(visit.churches)) return visit;
+      const usedChIds = new Set();
+      let changed = false;
+      const nextChurches = visit.churches.map(ch => {
+        let chId = ch.id;
+        if (!chId || usedChIds.has(chId)) {
+          chId = uuidv4();
+          changed = true;
+        }
+        usedChIds.add(chId);
+
+        const usedGrpIds = new Set();
+        const nextGroups = (ch.servantsGroups || []).map(sg => {
+          let sgId = sg.id;
+          if (!sgId || usedGrpIds.has(sgId)) {
+            sgId = uuidv4();
+            changed = true;
+          }
+          usedGrpIds.add(sgId);
+
+          const usedCaseIds = new Set();
+          const nextCases = (sg.cases || []).map(c => {
+            let cId = c.id;
+            if (!cId || usedCaseIds.has(cId)) {
+              cId = uuidv4();
+              changed = true;
+            }
+            usedCaseIds.add(cId);
+            return cId !== c.id ? { ...c, id: cId } : c;
+          });
+          return sgId !== sg.id || nextCases !== sg.cases ? { ...sg, id: sgId, cases: nextCases } : sg;
+        });
+        return chId !== ch.id || nextGroups !== ch.servantsGroups ? { ...ch, id: chId, servantsGroups: nextGroups } : ch;
+      });
+      return changed ? { ...visit, churches: nextChurches } : visit;
     };
 
     // --- STATUS CONFIG & HELPERS ---
@@ -7965,6 +8049,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
 
       const [isSaving, setIsSaving] = useState(false);
       const [saveError, setSaveError] = useState('');
+      const [saveNotice, setSaveNotice] = useState('');
 
       // Exemption modal dialog state
       const [showExemptionDialog, setShowExemptionDialog] = useState(false);
@@ -8028,7 +8113,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         if (remainingAmount <= 0) return '';
         return monthlyAmount > 0 ? Math.min(monthlyAmount, remainingAmount) : remainingAmount;
       });
-      const [newPaidDate, setNewPaidDate] = useState(() => new Date().toISOString().split('T')[0]);
+      const [newPaidDate, setNewPaidDate] = useState(() => getCurrentYearMonth());
       const [newNotes, setNewNotes] = useState('');
 
       // State for editing firstInstallmentDate directly in modal
@@ -8073,21 +8158,25 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         const newPayment = {
           id: uuidv4(),
           amount: amt,
-          paidDate: newPaidDate || new Date().toISOString().split('T')[0],
+          paidDate: newPaidDate || getCurrentYearMonth(),
+          recordedDate: new Date().toISOString().split('T')[0],
           notes: newNotes.trim()
         };
 
         const updatedPayments = [...payments, newPayment];
         setIsSaving(true);
         setSaveError('');
+        setSaveNotice('');
         try {
           const res = await onSavePayments(updatedPayments);
           if (res && res.ok) {
-            if (!res.offline) {
+            if (res.offline) {
+              setSaveNotice('تم تسجيل الدفعة محلياً مؤقتاً لضعف أو انقطاع الإنترنت — ستُرفع تلقائياً فور عودة الاتصال.');
+            } else {
               window.notifySuccess(`تم بنجاح تسجيل دفعة سداد بمبلغ ${formatNumber(amt)} ج.م`);
             }
             setNewNotes('');
-            setNewPaidDate(new Date().toISOString().split('T')[0]);
+            setNewPaidDate(getCurrentYearMonth());
             const newRem = Math.max(0, remainingAmount - amt);
             if (newRem > 0 && monthlyAmount > 0) {
               setNewAmount(Math.min(monthlyAmount, newRem));
@@ -8114,7 +8203,8 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const startEditingPayment = (p) => {
         setEditingPaymentId(p.id);
         setEditAmount(p.amount);
-        setEditPaidDate(p.paidDate || new Date().toISOString().split('T')[0]);
+        const parts = extractYearMonthParts(p.paidDate);
+        setEditPaidDate(`${parts.year}-${parts.month}`);
         setEditNotes(p.notes || '');
       };
 
@@ -8130,7 +8220,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             return {
               ...p,
               amount: amt,
-              paidDate: editPaidDate || new Date().toISOString().split('T')[0],
+              paidDate: editPaidDate || getCurrentYearMonth(),
               notes: (editNotes || '').trim()
             };
           }
@@ -8246,6 +8336,26 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const schedule = baseSchedule;
       const firstDueDate = baseSchedule.length > 0 ? baseSchedule[0].dueDateStr : '—';
       const lastDueDate = baseSchedule.length > 0 ? baseSchedule[baseSchedule.length - 1].dueDateStr : '—';
+
+      // Determine the last covered installment month
+      const paidFrontEntries = baseSchedule.filter(s => s.status === 'paid');
+      let lastPaidInstallmentText = 'لم يُسدد قسط كامل بعد';
+      if (isCompleted && lastDueDate !== '—') {
+        lastPaidInstallmentText = `${formatPaymentMonthDisplay(lastDueDate)} (مكتمل)`;
+      } else if (paidFrontEntries.length > 0) {
+        const lastPaid = paidFrontEntries[paidFrontEntries.length - 1];
+        lastPaidInstallmentText = formatPaymentMonthDisplay(lastPaid.dueDateStr);
+      } else if (partialFront > 0 && baseSchedule.length > 0) {
+        lastPaidInstallmentText = `${formatPaymentMonthDisplay(baseSchedule[0].dueDateStr)} (جزئي)`;
+      } else if (payments.length > 0) {
+        const lastRecorded = payments[payments.length - 1];
+        lastPaidInstallmentText = formatPaymentMonthDisplay(lastRecorded.paidDate);
+      }
+
+      const currentYearNum = new Date().getFullYear();
+      const yearOptions = Array.from({ length: 11 }, (_, i) => String(currentYearNum - 4 + i));
+      const newDateParts = extractYearMonthParts(newPaidDate);
+      const editDateParts = extractYearMonthParts(editPaidDate);
 
       // Overdue & due calculations unified with InstallmentsPage & AnalyticsPage
       const todayStr = new Date().toISOString().split('T')[0];
@@ -8394,7 +8504,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
               )}
 
               {/* Dates Strip */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-slate-50 p-3 rounded-xl border border-gray-200 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-slate-50 p-3 rounded-xl border border-gray-200 text-xs">
                 <div className="flex items-center gap-2.5">
                   <div className="w-8 h-8 rounded-lg bg-blue-100 text-[#002f6c] flex items-center justify-center font-bold text-sm shrink-0">
                     📅
@@ -8408,7 +8518,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                 </div>
 
                 {isEditingFirstDate ? (
-                  <div className="flex flex-col gap-1 border-t sm:border-t-0 sm:border-r border-emerald-300 pt-2 sm:pt-0 sm:pr-2.5 bg-emerald-50/70 p-2 rounded-xl">
+                  <div className="flex flex-col gap-1 border-t sm:border-t-0 lg:border-r border-emerald-300 pt-2 sm:pt-0 lg:pr-2.5 bg-emerald-50/70 p-2 rounded-xl">
                     <span className="text-[11px] font-bold text-emerald-900">تعديل موعد أول قسط:</span>
                     <div className="flex items-center gap-1.5">
                       <input
@@ -8436,7 +8546,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between gap-2 border-t sm:border-t-0 sm:border-r border-gray-200 pt-2 sm:pt-0 sm:pr-2.5">
+                  <div className="flex items-center justify-between gap-2 border-t sm:border-t-0 lg:border-r border-gray-200 pt-2 sm:pt-0 lg:pr-2.5">
                     <div className="flex items-center gap-2.5">
                       <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-sm shrink-0">
                         🚀
@@ -8459,7 +8569,19 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                   </div>
                 )}
 
-                <div className="flex items-center gap-2.5 border-t sm:border-t-0 sm:border-r border-gray-200 pt-2 sm:pt-0 sm:pr-2.5">
+                <div className="flex items-center gap-2.5 border-t lg:border-t-0 lg:border-r border-gray-200 pt-2 lg:pt-0 lg:pr-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center font-bold text-sm shrink-0">
+                    💳
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-amber-700 font-bold">آخر قسط مدفوع</div>
+                    <div className="font-bold text-amber-950 text-xs sm:text-sm">
+                      {lastPaidInstallmentText}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 border-t lg:border-t-0 lg:border-r border-gray-200 pt-2 lg:pt-0 lg:pr-2.5">
                   <div className="w-8 h-8 rounded-lg bg-purple-100 text-purple-800 flex items-center justify-center font-bold text-sm shrink-0">
                     🏁
                   </div>
@@ -8512,6 +8634,12 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                         <span>{saveError}</span>
                       </div>
                     )}
+                    {saveNotice && (
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold flex items-start gap-2">
+                        <span>📡</span>
+                        <span>{saveNotice}</span>
+                      </div>
+                    )}
                     {isReadOnlyMode && (
                       <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold">
                         👁️ وضع المشاهدة فقط: لا يمكن تسجيل أو تعديل دفعات السداد في هذا الوضع.
@@ -8551,15 +8679,29 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-gray-700 mb-1">تاريخ السداد *</label>
-                        <input
-                          type="date"
-                          required
-                          disabled={isCompleted}
-                          value={newPaidDate}
-                          onChange={(e) => setNewPaidDate(e.target.value)}
-                          className="w-full rounded-lg border border-gray-300 p-2.5 text-sm focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 outline-none font-sans bg-white"
-                        />
+                        <label className="block text-xs font-semibold text-gray-700 mb-1">شهر السداد *</label>
+                        <div className="grid grid-cols-5 gap-1.5">
+                          <select
+                            disabled={isCompleted || isReadOnlyMode || isSaving}
+                            value={newDateParts.month}
+                            onChange={(e) => setNewPaidDate(`${newDateParts.year}-${e.target.value}`)}
+                            className="col-span-3 rounded-lg border border-gray-300 p-2.5 text-sm font-bold text-[#002f6c] focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 outline-none bg-white"
+                          >
+                            {ARABIC_MONTHS.map(m => (
+                              <option key={m.value} value={m.value}>{m.label}</option>
+                            ))}
+                          </select>
+                          <select
+                            disabled={isCompleted || isReadOnlyMode || isSaving}
+                            value={newDateParts.year}
+                            onChange={(e) => setNewPaidDate(`${e.target.value}-${newDateParts.month}`)}
+                            className="col-span-2 rounded-lg border border-gray-300 p-2.5 text-sm font-sans font-bold text-gray-800 focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 outline-none bg-white"
+                          >
+                            {yearOptions.map(y => (
+                              <option key={y} value={y}>{y}</option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
 
                       <div>
@@ -8628,16 +8770,30 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                               <td className="p-2.5 font-sans font-bold text-gray-500">{idx + 1}</td>
                               
                               {/* Date */}
-                              <td className="p-2.5 font-sans font-medium text-gray-800">
+                              <td className="p-2.5 font-medium text-gray-800">
                                 {isEditing ? (
-                                  <input 
-                                    type="date" 
-                                    value={editPaidDate} 
-                                    onChange={e => setEditPaidDate(e.target.value)}
-                                    className="p-1 border border-emerald-500 rounded font-sans text-xs bg-white focus:outline-none"
-                                  />
+                                  <div className="flex items-center gap-1">
+                                    <select
+                                      value={editDateParts.month}
+                                      onChange={e => setEditPaidDate(`${editDateParts.year}-${e.target.value}`)}
+                                      className="p-1 border border-emerald-500 rounded text-xs font-bold bg-white focus:outline-none"
+                                    >
+                                      {ARABIC_MONTHS.map(m => (
+                                        <option key={m.value} value={m.value}>{m.label}</option>
+                                      ))}
+                                    </select>
+                                    <select
+                                      value={editDateParts.year}
+                                      onChange={e => setEditPaidDate(`${e.target.value}-${editDateParts.month}`)}
+                                      className="p-1 border border-emerald-500 rounded font-sans text-xs font-bold bg-white focus:outline-none"
+                                    >
+                                      {yearOptions.map(y => (
+                                        <option key={y} value={y}>{y}</option>
+                                      ))}
+                                    </select>
+                                  </div>
                                 ) : (
-                                  p.paidDate || '—'
+                                  <span>{formatPaymentMonthDisplay(p.paidDate)}</span>
                                 )}
                               </td>
 
@@ -8952,10 +9108,14 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       onConfirm,
       onClose
     }) {
-      const [paidDate, setPaidDate] = useState(() => new Date().toISOString().split('T')[0]);
+      const [paidDate, setPaidDate] = useState(() => getCurrentYearMonth());
       const [notes, setNotes] = useState('سداد قسط شهري مجمع');
       const [isSubmitting, setIsSubmitting] = useState(false);
       const [submitError, setSubmitError] = useState('');
+
+      const currentYearNum = new Date().getFullYear();
+      const yearOptions = Array.from({ length: 11 }, (_, i) => String(currentYearNum - 4 + i));
+      const paidDateParts = extractYearMonthParts(paidDate);
 
       const eligibleCases = targetCases.filter(item => {
         const c = item.caseObj || item;
@@ -9071,27 +9231,42 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                 </div>
 
                 <div className="bg-amber-50 rounded-2xl p-3 border border-amber-100 flex flex-col justify-between">
-                  <span className="text-xs text-amber-800 font-bold">تاريخ السداد المسجل</span>
-                  <div className="text-sm font-bold font-sans text-amber-950 mt-1 flex items-center gap-1.5">
+                  <span className="text-xs text-amber-800 font-bold">شهر السداد المسجل</span>
+                  <div className="text-sm font-bold text-amber-950 mt-1 flex items-center gap-1.5">
                     <Calendar size={15} className="text-amber-700" />
-                    <span>{paidDate || '—'}</span>
+                    <span>{formatPaymentMonthDisplay(paidDate)}</span>
                   </div>
                 </div>
               </div>
 
-              {/* Payment Settings Form (Date & Notes) */}
+              {/* Payment Settings Form (Month & Notes) */}
               <div className="bg-gray-50/80 p-4 rounded-2xl border border-gray-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
-                    تاريخ السداد (تلقائياً تاريخ اليوم) <span className="text-rose-500">*</span>
+                    شهر السداد <span className="text-rose-500">*</span>
                   </label>
-                  <input
-                    type="date"
-                    required
-                    value={paidDate}
-                    onChange={(e) => setPaidDate(e.target.value)}
-                    className="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-xs font-sans font-bold focus:ring-2 focus:ring-emerald-500 outline-none"
-                  />
+                  <div className="grid grid-cols-5 gap-1.5">
+                    <select
+                      disabled={isSubmitting}
+                      value={paidDateParts.month}
+                      onChange={(e) => setPaidDate(`${paidDateParts.year}-${e.target.value}`)}
+                      className="col-span-3 p-2.5 bg-white border border-gray-300 rounded-xl text-xs font-bold text-[#002f6c] focus:ring-2 focus:ring-emerald-500 outline-none"
+                    >
+                      {ARABIC_MONTHS.map(m => (
+                        <option key={m.value} value={m.value}>{m.label}</option>
+                      ))}
+                    </select>
+                    <select
+                      disabled={isSubmitting}
+                      value={paidDateParts.year}
+                      onChange={(e) => setPaidDate(`${e.target.value}-${paidDateParts.month}`)}
+                      className="col-span-2 p-2.5 bg-white border border-gray-300 rounded-xl text-xs font-sans font-bold text-gray-800 focus:ring-2 focus:ring-emerald-500 outline-none"
+                    >
+                      {yearOptions.map(y => (
+                        <option key={y} value={y}>{y}</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
                 <div>
@@ -13417,6 +13592,8 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
         let totalPaidAmount = 0;
         let allOk = true;
         let anyOffline = false;
+        const todayIso = new Date().toISOString().split('T')[0];
+        const preparedUpdates = [];
 
         for (const [vId, caseIdsList] of Object.entries(casesByVisit)) {
           const targetVisit = activeVisits.find(v => v.id === vId);
@@ -13438,7 +13615,8 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                       const newPayment = {
                         id: uuidv4(),
                         amount: payAmt,
-                        paidDate: paidDate || new Date().toISOString().split('T')[0],
+                        paidDate: paidDate || getCurrentYearMonth(),
+                        recordedDate: todayIso,
                         notes: notes || 'سداد قسط شهري مجمع',
                         createdAt: Date.now()
                       };
@@ -13454,20 +13632,26 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
             }))
           }));
 
-          const updatedVisit = { ...targetVisit, churches: updatedChurches };
-          const res = await onUpdateVisit(updatedVisit, {
-            action: 'سداد مجمع للأقساط',
-            details: `سداد مجمع لعدد (${caseIdsList.length}) حالة في زيارة (${targetVisit.location || targetVisit.date || vId}).`
+          preparedUpdates.push({
+            updatedVisit: { ...targetVisit, churches: updatedChurches },
+            meta: {
+              action: 'سداد مجمع للأقساط',
+              details: `سداد مجمع لعدد (${caseIdsList.length}) حالة في زيارة (${targetVisit.location || targetVisit.date || vId}).`
+            }
           });
+        }
+
+        if (totalPaidCasesCount === 0 || preparedUpdates.length === 0) {
+          return { ok: false, errorMsg: 'لم يتم العثور على أي حالات مؤهلة للتسديد الفعلي داخل هذا النطاق.' };
+        }
+
+        for (const item of preparedUpdates) {
+          const res = await onUpdateVisit(item.updatedVisit, item.meta);
           if (!res || !res.ok) {
             allOk = false;
             return { ok: false, errorMsg: (res && res.errorMsg) || 'تعذر حفظ السداد المجمع على الخادم.' };
           }
           if (res.offline) anyOffline = true;
-        }
-
-        if (totalPaidCasesCount === 0) {
-          return { ok: false, errorMsg: 'لم يتم العثور على أي حالات مؤهلة للتسديد الفعلي داخل هذا النطاق.' };
         }
 
         if (allOk) {
@@ -13489,7 +13673,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
 
         allExecutedCases.forEach(item => {
           (item.payments || []).forEach(p => {
-            if (p.paidDate === todayStr) {
+            if (p.recordedDate === todayStr || p.paidDate === todayStr) {
               const amt = parseFloat(p.amount) || 0;
               totalTodayAmount += amt;
               todayEntries.push({
@@ -21056,7 +21240,7 @@ function App() {
           return { ok: false, reason: 'invalid', errorMsg: msg };
         }
 
-        const cleanUpd = stripUndefinedDeep(upd);
+        const cleanUpd = ensureUniqueVisitEntityIds(stripUndefinedDeep(upd));
         try {
           const jsonStr = JSON.stringify(cleanUpd);
           const approxBytes = typeof Blob !== 'undefined' ? new Blob([jsonStr]).size : jsonStr.length * 2;
@@ -21141,7 +21325,7 @@ function App() {
               return;
             }
 
-            const fresh = doc.data();
+            const fresh = ensureUniqueVisitEntityIds(doc.data());
             const mergedChurches = forceExactChurches ? (cleanUpd.churches || []) : mergeVisitChurches(fresh, cleanUpd, baseVisit);
             const finalDoc = stripUndefinedDeep({
               ...fresh,
@@ -21172,15 +21356,24 @@ function App() {
             return { ok: false, reason: 'auth', error: err, errorMsg: authMsg };
           }
 
-          if ((typeof navigator !== 'undefined' && !navigator.onLine) || (err && (err.code === 'unavailable' || err.code === 'failed-precondition'))) {
+          if ((typeof navigator !== 'undefined' && !navigator.onLine) || (err && err.code === 'unavailable')) {
             return queueOfflineFallback();
           }
 
           try {
+            let remoteFresh = baseVisit;
+            try {
+              const directSnap = await visitRef.get();
+              if (directSnap && directSnap.exists) {
+                remoteFresh = ensureUniqueVisitEntityIds(directSnap.data());
+              }
+            } catch (readErr) {}
             const fallbackDoc = stripUndefinedDeep({
-              ...(baseVisit || {}),
+              ...(remoteFresh || baseVisit || {}),
               ...cleanUpd,
-              churches: (!forceExactChurches && baseVisit) ? mergeVisitChurches(baseVisit, cleanUpd, baseVisit) : (cleanUpd.churches || []),
+              churches: (!forceExactChurches && (remoteFresh || baseVisit))
+                ? mergeVisitChurches(remoteFresh || baseVisit, cleanUpd, baseVisit)
+                : (cleanUpd.churches || []),
               updatedAt: Date.now()
             });
             await visitRef.set(fallbackDoc);
@@ -22292,7 +22485,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796815365895";
+      const CLIENT_BUILD_ID = "1796816216476";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
