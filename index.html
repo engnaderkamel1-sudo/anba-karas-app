@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796804514262" />
+  <meta name="app-build-id" content="1796804934872" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -1546,7 +1546,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const pageCssSize = isServantsCompact ? 'A4 portrait' : 'A4 landscape';
       const stylesCss = `
   @page { size: ${pageCssSize}; margin: 11mm; }
-  .pdf-export-root, .pdf-export-root * { box-sizing: border-box; letter-spacing: normal !important; }
+  .pdf-export-root, .pdf-export-root * { box-sizing: border-box; letter-spacing: 0 !important; word-spacing: normal !important; font-feature-settings: normal !important; }
   .pdf-export-root {
     font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
     color: #0f172a;
@@ -1658,8 +1658,10 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     padding: 5px 6px;
     border: 1px solid #cbd5e1;
     vertical-align: middle;
-    word-wrap: break-word;
-    overflow-wrap: break-word;
+    word-break: normal;
+    overflow-wrap: normal;
+    white-space: normal;
+    line-height: 1.5;
   }
   .pdf-export-root .data-table tbody tr:nth-child(even) { background: #f8fafc; }
   .pdf-export-root .c-center { text-align: center; }
@@ -1707,32 +1709,47 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         return handleExportPdfPrint(visitData, options);
       }
 
-      const targetWidth = parts.isServantsCompact ? 740 : 1060;
+      const targetWidth = parts.isServantsCompact ? 716 : 1044;
+      const captureWindowWidth = parts.isServantsCompact ? 740 : 1070;
+
+      const prevHtmlDir = document.documentElement.getAttribute('dir') || 'rtl';
+      const rootEl = document.getElementById('root');
+      const prevRootDisplay = rootEl ? rootEl.style.display : '';
+      const prevScrollX = window.scrollX || 0;
+      const prevScrollY = window.scrollY || 0;
+
       const hostWrapper = document.createElement('div');
-      hostWrapper.style.cssText = `position:fixed;top:0;left:0;width:${targetWidth}px;height:100vh;overflow:hidden;z-index:99990;background:#ffffff;pointer-events:none;`;
+      hostWrapper.setAttribute('dir', 'ltr');
+      hostWrapper.style.cssText = `position:relative;top:0;left:0;width:${targetWidth}px;background:#ffffff;margin:0;padding:0;direction:ltr;pointer-events:none;`;
 
       const container = document.createElement('div');
       container.className = 'pdf-export-root';
       container.setAttribute('dir', 'rtl');
-      container.style.cssText = `position:static;margin:0;width:${targetWidth}px;background:#ffffff;padding:14px;`;
+      container.style.cssText = `position:static;margin:0;width:100%;background:#ffffff;padding:12px;direction:rtl;text-align:right;`;
       container.innerHTML = `<style>${parts.stylesCss}</style>${parts.contentHtml}`;
       hostWrapper.appendChild(container);
 
       const loadingOverlay = document.createElement('div');
-      loadingOverlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,47,108,0.88);color:#ffffff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:Cairo,Segoe UI,Tahoma,sans-serif;direction:rtl;font-size:16px;font-weight:700;';
+      loadingOverlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,47,108,0.92);color:#ffffff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:Cairo,Segoe UI,Tahoma,sans-serif;direction:rtl;font-size:16px;font-weight:700;';
       loadingOverlay.innerHTML = `<div style="font-size:32px;">📄</div><div>جاري تجهيز وتنزيل ملف PDF...</div><div style="font-size:12px;color:#cbd5e1;font-weight:500;">${escapeHtmlForPrint(parts.safeFileName)}.pdf</div>`;
+
+      // Temporarily isolate document coordinate origin (LTR) and hide #root behind overlay
+      // so html2pdf/html2canvas never shifts RTL content off-screen
+      document.documentElement.setAttribute('dir', 'ltr');
+      if (rootEl) rootEl.style.display = 'none';
+      window.scrollTo(0, 0);
 
       document.body.appendChild(hostWrapper);
       document.body.appendChild(loadingOverlay);
 
       try {
-        await new Promise(resolve => setTimeout(resolve, 120));
+        await new Promise(resolve => setTimeout(resolve, 150));
         await html2pdf()
           .set({
             margin: [8, 8, 8, 8],
             filename: `${parts.safeFileName}.pdf`,
             image: { type: 'jpeg', quality: 0.96 },
-            html2canvas: { scale: 2, useCORS: true, logging: false, scrollX: 0, scrollY: 0, windowWidth: targetWidth + 40 },
+            html2canvas: { scale: 2, useCORS: true, logging: false, scrollX: 0, scrollY: 0, windowWidth: captureWindowWidth },
             jsPDF: { unit: 'mm', format: 'a4', orientation: parts.isServantsCompact ? 'portrait' : 'landscape' },
             pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
           })
@@ -1748,6 +1765,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       } finally {
         try { document.body.removeChild(hostWrapper); } catch (e) {}
         try { document.body.removeChild(loadingOverlay); } catch (e) {}
+        if (rootEl) rootEl.style.display = prevRootDisplay;
+        document.documentElement.setAttribute('dir', prevHtmlDir);
+        window.scrollTo(prevScrollX, prevScrollY);
       }
     };
 
@@ -15628,6 +15648,41 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
     return { allExecutedCases: executedList, pendingInitialCases: initialList };
   }, [activeVisits]);
 
+  // Earliest recorded visit date and baseline app totals (before filtering)
+  const documentedBaseline = useMemo(() => {
+    let earliestDate = '';
+    let earliestTime = Infinity;
+    activeVisits.forEach(v => {
+      const raw = String(v.date || '').trim().replace(/[٠-٩]/g, d => '0123456789'['٠١٢٣٤٥٦٧٨٩'.indexOf(d)]);
+      if (!raw) return;
+      const isoMatch = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+      const dmyMatch = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+      let ts = NaN;
+      let normalized = raw;
+      if (isoMatch) {
+        normalized = `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+        ts = Date.parse(normalized);
+      } else if (dmyMatch) {
+        normalized = `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
+        ts = Date.parse(normalized);
+      } else {
+        ts = Date.parse(raw);
+      }
+      if (!isNaN(ts) && ts < earliestTime) {
+        earliestTime = ts;
+        earliestDate = normalized;
+      }
+    });
+    const totalCases = allExecutedCases.length;
+    const totalValue = allExecutedCases.reduce((sum, item) => sum + (item.totalAmt || 0), 0);
+    return {
+      firstVisitDate: earliestDate,
+      visitsCount: activeVisits.length,
+      totalCases,
+      totalValue
+    };
+  }, [activeVisits, allExecutedCases]);
+
   // Unique regions and normalized churches (merging spelling variations like hamzas or "كنيسة" prefix)
   const uniqueRegions = useMemo(() => {
     return Array.from(new Set(allExecutedCases.map(c => c.regionName).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ar'));
@@ -15917,6 +15972,27 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
             </button>
           </div>
         </div>
+
+        {/* Documented App Scope Baseline Banner */}
+        {documentedBaseline.firstVisitDate && (
+          <div className="mt-4 bg-blue-50/80 border border-blue-200/80 rounded-xl px-4 py-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-sm text-[#002f6c]">
+            <span className="font-black flex items-center gap-1.5">
+              <span>📅</span>
+              <span>نطاق الأرقام المسجلة بالتطبيق:</span>
+            </span>
+            <span className="font-semibold text-gray-700">
+              تُعرض هذه الإحصائيات بدءاً من تاريخ أول زيارة مسجلة
+              <strong className="mx-1 text-[#002f6c] font-sans" dir="ltr">{documentedBaseline.firstVisitDate}</strong>
+              وحتى الآن، بإجمالي
+              <strong className="mx-1 text-[#002f6c]">{formatNumber(documentedBaseline.totalCases)} مشروع منفذ</strong>
+              بقيمة
+              <strong className="mx-1 text-emerald-700 font-sans">{formatNumber(documentedBaseline.totalValue)} ج.م</strong>
+              عبر
+              <strong className="mx-1 text-[#002f6c]">{formatNumber(documentedBaseline.visitsCount)} زيارة</strong>
+              <span className="text-gray-500 text-xs font-medium">(مع استمرار امتداد الخدمة قبل التوثيق الإلكتروني)</span>
+            </span>
+          </div>
+        )}
 
         {/* Filter Controls Bar */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5 pt-4 border-t border-gray-100">
@@ -21998,7 +22074,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796804514262";
+      const CLIENT_BUILD_ID = "1796804934872";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
