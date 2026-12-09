@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796816216476" />
+  <meta name="app-build-id" content="1796816799479" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -258,30 +258,34 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
 
     const ensureUniqueVisitEntityIds = (visit) => {
       if (!visit || !Array.isArray(visit.churches)) return visit;
+      const vKey = String(visit._docId || visit.id || visit.visitId || 'v');
       const usedChIds = new Set();
       let changed = false;
-      const nextChurches = visit.churches.map(ch => {
+      const nextChurches = visit.churches.map((ch, chIdx) => {
         let chId = ch.id;
         if (!chId || usedChIds.has(chId)) {
-          chId = uuidv4();
+          chId = `${vKey}_ch_${chIdx}`;
+          while (usedChIds.has(chId)) chId = `${chId}_x`;
           changed = true;
         }
         usedChIds.add(chId);
 
         const usedGrpIds = new Set();
-        const nextGroups = (ch.servantsGroups || []).map(sg => {
+        const nextGroups = (ch.servantsGroups || []).map((sg, sgIdx) => {
           let sgId = sg.id;
           if (!sgId || usedGrpIds.has(sgId)) {
-            sgId = uuidv4();
+            sgId = `${chId}_sg_${sgIdx}`;
+            while (usedGrpIds.has(sgId)) sgId = `${sgId}_x`;
             changed = true;
           }
           usedGrpIds.add(sgId);
 
           const usedCaseIds = new Set();
-          const nextCases = (sg.cases || []).map(c => {
+          const nextCases = (sg.cases || []).map((c, cIdx) => {
             let cId = c.id;
             if (!cId || usedCaseIds.has(cId)) {
-              cId = uuidv4();
+              cId = `${sgId}_case_${cIdx}`;
+              while (usedCaseIds.has(cId)) cId = `${cId}_x`;
               changed = true;
             }
             usedCaseIds.add(cId);
@@ -20635,7 +20639,8 @@ function App() {
         const unsubscribe = db.collection('visits').onSnapshot(snapshot => {
           const list = [];
           snapshot.forEach(doc => {
-            list.push({ id: doc.id, ...doc.data() });
+            const rawDoc = doc.data() || {};
+            list.push(ensureUniqueVisitEntityIds({ ...rawDoc, id: doc.id, _docId: doc.id }));
           });
           list.sort((a, b) => b.createdAt - a.createdAt);
           allVisitsRef.current = list;
@@ -21241,19 +21246,77 @@ function App() {
         }
 
         const cleanUpd = ensureUniqueVisitEntityIds(stripUndefinedDeep(upd));
+        const docId = cleanUpd._docId || cleanUpd.id;
+        cleanUpd.id = docId;
+        cleanUpd._docId = docId;
+
         try {
           const jsonStr = JSON.stringify(cleanUpd);
           const approxBytes = typeof Blob !== 'undefined' ? new Blob([jsonStr]).size : jsonStr.length * 2;
-          if (approxBytes > 800000 && !sizeWarnedVisitsRef.current.has(cleanUpd.id)) {
-            sizeWarnedVisitsRef.current.add(cleanUpd.id);
+          if (approxBytes > 800000 && !sizeWarnedVisitsRef.current.has(docId)) {
+            sizeWarnedVisitsRef.current.add(docId);
             window.notifyWarning('تنبيه: حجم بيانات هذه الزيارة اقترب من الحد الأقصى للسيرفر. يُنصح بعدم دمج زيارات إضافية داخلها.');
           }
         } catch(e) {}
 
-        const baseVisit = (allVisitsRef.current || []).find(v => v.id === cleanUpd.id) || null;
+        const rawBaseVisit = (allVisitsRef.current || []).find(v => (v._docId || v.id) === docId || v.id === docId) || null;
+        const baseVisit = rawBaseVisit ? ensureUniqueVisitEntityIds(rawBaseVisit) : null;
         const forceExactChurches = reason === 'undo' || reason === 'redo';
-        const visitRef = db.collection('visits').doc(cleanUpd.id);
+        const visitRef = db.collection('visits').doc(docId);
         const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+
+        const commitLocalSavedVisit = (savedDoc) => {
+          if (!savedDoc) return;
+          const normalizedSaved = ensureUniqueVisitEntityIds({ ...savedDoc, id: docId, _docId: docId });
+          setAllVisits(prev => {
+            const exists = prev.some(v => (v._docId || v.id) === docId || v.id === docId);
+            const nextList = exists
+              ? prev.map(v => ((v._docId || v.id) === docId || v.id === docId) ? normalizedSaved : v)
+              : [normalizedSaved, ...prev];
+            allVisitsRef.current = nextList;
+            try {
+              localStorage.setItem('anba_karas_visits_cache', JSON.stringify(nextList));
+            } catch (e) {}
+            return nextList;
+          });
+        };
+
+        const verifySavedFieldsPreserved = (finalDoc) => {
+          if (!finalDoc || !baseVisit || forceExactChurches) return true;
+          const collectCaseMap = (v) => {
+            const map = new Map();
+            (v?.churches || []).forEach(ch => {
+              (ch.servantsGroups || []).forEach(sg => {
+                (sg.cases || []).forEach(c => {
+                  if (c && c.id) map.set(c.id, c);
+                });
+              });
+            });
+            return map;
+          };
+          const baseMap = collectCaseMap(baseVisit);
+          const updMap = collectCaseMap(cleanUpd);
+          const finalMap = collectCaseMap(finalDoc);
+          for (const [cid, updCase] of updMap.entries()) {
+            const baseCase = baseMap.get(cid);
+            const finalCase = finalMap.get(cid);
+            if (!finalCase) return false;
+            if (baseCase) {
+              if (JSON.stringify(updCase.payments || []) !== JSON.stringify(baseCase.payments || [])) {
+                const updIds = new Set((updCase.payments || []).map(p => p.id).filter(Boolean));
+                const baseIds = new Set((baseCase.payments || []).map(p => p.id).filter(Boolean));
+                const finalIds = new Set((finalCase.payments || []).map(p => p.id).filter(Boolean));
+                for (const pid of updIds) {
+                  if (!baseIds.has(pid) && !finalIds.has(pid)) return false;
+                }
+              }
+              if (updCase.firstInstallmentDate !== baseCase.firstInstallmentDate && finalCase.firstInstallmentDate !== updCase.firstInstallmentDate) {
+                return false;
+              }
+            }
+          }
+          return true;
+        };
 
         const recordUndoIfApplicable = () => {
           if (!forceExactChurches && !isApplyingHistoryRef.current && baseVisit) {
@@ -21315,29 +21378,43 @@ function App() {
         setSyncStatus('syncing');
 
         try {
+          let writtenFinalDoc = null;
           await db.runTransaction(async (transaction) => {
             const doc = await transaction.get(visitRef);
             if (!doc.exists) {
-              transaction.set(visitRef, stripUndefinedDeep({
+              writtenFinalDoc = stripUndefinedDeep({
                 ...cleanUpd,
+                id: docId,
+                _docId: docId,
                 updatedAt: Date.now()
-              }));
+              });
+              transaction.set(visitRef, writtenFinalDoc);
               return;
             }
 
-            const fresh = ensureUniqueVisitEntityIds(doc.data());
+            const fresh = ensureUniqueVisitEntityIds({ ...doc.data(), id: docId, _docId: docId });
             const mergedChurches = forceExactChurches ? (cleanUpd.churches || []) : mergeVisitChurches(fresh, cleanUpd, baseVisit);
             const finalDoc = stripUndefinedDeep({
               ...fresh,
               ...cleanUpd,
+              id: docId,
+              _docId: docId,
               churches: mergedChurches,
               updatedAt: Date.now()
             });
 
+            writtenFinalDoc = finalDoc;
             transaction.set(visitRef, finalDoc);
           });
 
-          clearVisitPendingRetry(cleanUpd.id);
+          if (!verifySavedFieldsPreserved(writtenFinalDoc)) {
+            const mismatchMsg = 'تعذر تأكيد تطابق التعديل في النسخة المحفوظة على الخادم (تعارض في معرفات الحالة). يرجى تحديث الصفحة وإعادة المحاولة.';
+            console.error('safeUpdateVisit verification mismatch on doc:', docId);
+            return { ok: false, reason: 'verification_mismatch', errorMsg: mismatchMsg };
+          }
+
+          commitLocalSavedVisit(writtenFinalDoc);
+          clearVisitPendingRetry(docId);
           setSyncStatus(Object.keys(pendingRetriesRef.current).length > 0 ? 'error' : 'synced');
           recordUndoIfApplicable();
           recordAudit();
@@ -21365,19 +21442,26 @@ function App() {
             try {
               const directSnap = await visitRef.get();
               if (directSnap && directSnap.exists) {
-                remoteFresh = ensureUniqueVisitEntityIds(directSnap.data());
+                remoteFresh = ensureUniqueVisitEntityIds({ ...directSnap.data(), id: docId, _docId: docId });
               }
             } catch (readErr) {}
             const fallbackDoc = stripUndefinedDeep({
               ...(remoteFresh || baseVisit || {}),
               ...cleanUpd,
+              id: docId,
+              _docId: docId,
               churches: (!forceExactChurches && (remoteFresh || baseVisit))
                 ? mergeVisitChurches(remoteFresh || baseVisit, cleanUpd, baseVisit)
                 : (cleanUpd.churches || []),
               updatedAt: Date.now()
             });
             await visitRef.set(fallbackDoc);
-            clearVisitPendingRetry(cleanUpd.id);
+            if (!verifySavedFieldsPreserved(fallbackDoc)) {
+              const mismatchMsg = 'تعذر تأكيد تطابق التعديل في النسخة المحفوظة على الخادم. يرجى تحديث الصفحة وإعادة المحاولة.';
+              return { ok: false, reason: 'verification_mismatch', errorMsg: mismatchMsg };
+            }
+            commitLocalSavedVisit(fallbackDoc);
+            clearVisitPendingRetry(docId);
             setSyncStatus(Object.keys(pendingRetriesRef.current).length > 0 ? 'error' : 'synced');
             recordUndoIfApplicable();
             recordAudit();
@@ -22485,7 +22569,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796816216476";
+      const CLIENT_BUILD_ID = "1796816799479";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
