@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796816799479" />
+  <meta name="app-build-id" content="1796819546557" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -254,6 +254,65 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       if (!found) return `${year}-${match[2]}`;
       const monthName = found.label.split(' ')[0];
       return `شهر ${mIdx} / ${year} (${monthName})`;
+    };
+
+    const shiftDateStrByMonths = (dateStr, deltaMonths) => {
+      if (!dateStr || !deltaMonths) return dateStr;
+      const { year, month } = extractYearMonthParts(dateStr);
+      const yNum = parseInt(year, 10);
+      const mNum = parseInt(month, 10);
+      if (isNaN(yNum) || isNaN(mNum)) return dateStr;
+      const totalM = yNum * 12 + (mNum - 1) + deltaMonths;
+      const shiftedY = Math.floor(totalM / 12);
+      const shiftedMIdx = ((totalM % 12) + 12) % 12;
+      const shiftedM = String(shiftedMIdx + 1).padStart(2, '0');
+      const raw = String(dateStr).trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+      const fullMatch = raw.match(/^\d{4}[-/]\d{1,2}[-/](\d{1,2})/);
+      if (fullMatch) {
+        const maxDay = new Date(shiftedY, shiftedMIdx + 1, 0).getDate();
+        const clampedDay = String(Math.min(maxDay, Math.max(1, parseInt(fullMatch[1], 10) || 1))).padStart(2, '0');
+        return `${shiftedY}-${shiftedM}-${clampedDay}`;
+      }
+      return `${shiftedY}-${shiftedM}`;
+    };
+
+    const shiftCasePaymentsByMonthChange = (caseObj, newFirstDate, visitDate = '') => {
+      if (!caseObj || !newFirstDate) {
+        return { ...caseObj, firstInstallmentDate: newFirstDate || caseObj?.firstInstallmentDate };
+      }
+      const hasFirstDate = !!(caseObj.firstInstallmentDate);
+      let oldEffectiveStart = caseObj.firstInstallmentDate || '';
+      if (!oldEffectiveStart) {
+        const fallbackBase = caseObj.executionDate || visitDate || '';
+        if (fallbackBase) {
+          oldEffectiveStart = shiftDateStrByMonths(fallbackBase, 1);
+        }
+      }
+      if (!oldEffectiveStart || !Array.isArray(caseObj.payments) || caseObj.payments.length === 0) {
+        return { ...caseObj, firstInstallmentDate: newFirstDate };
+      }
+      const oldParts = extractYearMonthParts(oldEffectiveStart);
+      const newParts = extractYearMonthParts(newFirstDate);
+      const deltaMonths = (parseInt(newParts.year, 10) - parseInt(oldParts.year, 10)) * 12
+        + (parseInt(newParts.month, 10) - parseInt(oldParts.month, 10));
+
+      if (!deltaMonths) {
+        return { ...caseObj, firstInstallmentDate: newFirstDate };
+      }
+
+      const shiftedPayments = caseObj.payments.map(p => {
+        if (!p || !p.paidDate) return p;
+        return {
+          ...p,
+          paidDate: shiftDateStrByMonths(p.paidDate, deltaMonths)
+        };
+      });
+
+      return {
+        ...caseObj,
+        firstInstallmentDate: newFirstDate,
+        payments: shiftedPayments
+      };
     };
 
     const ensureUniqueVisitEntityIds = (visit) => {
@@ -4389,10 +4448,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                         ...ch,
                         servantsGroups: (ch.servantsGroups || []).map(sg => ({
                           ...sg,
-                          cases: (sg.cases || []).map(c => ({
-                            ...c,
-                            firstInstallmentDate: newFirstDate
-                          }))
+                          cases: (sg.cases || []).map(c => shiftCasePaymentsByMonthChange(c, newFirstDate, p.date))
                         }))
                       }));
                       return {
@@ -8132,11 +8188,12 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         setIsSaving(true);
         setSaveError('');
         try {
-          const res = await onSavePayments(undefined, { firstInstallmentDate: tempFirstDate });
+          const shiftedCase = shiftCasePaymentsByMonthChange(caseObj, tempFirstDate, visitDate);
+          const res = await onSavePayments(shiftedCase.payments, { firstInstallmentDate: tempFirstDate });
           if (res && res.ok) {
             setIsEditingFirstDate(false);
             if (!res.offline) {
-              window.notifySuccess('تم تحديث موعد استحقاق أول قسط للحالة بنجاح.');
+              window.notifySuccess('تم تحديث موعد استحقاق أول قسط وترحيل الشهور بنجاح.');
             }
           } else {
             setSaveError((res && res.errorMsg) || 'تعذر حفظ موعد أول قسط على الخادم.');
@@ -8268,92 +8325,143 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         });
       };
 
-      // Generate expected monthly schedule with early deduction from the LAST installments
+      // Generate expected monthly schedule matched by payment month (YYYY-MM) + excess deducted from last installments
       const baseSchedule = [];
       const hasFirstDate = !!caseObj.firstInstallmentDate;
-      const initialDate = hasFirstDate ? new Date(caseObj.firstInstallmentDate) : (caseObj.executionDate ? new Date(caseObj.executionDate) : new Date());
-      
+      const startRefStr = caseObj.firstInstallmentDate || caseObj.executionDate || visitDate || new Date().toISOString().split('T')[0];
+
       for (let i = 1; i <= Math.max(totalMonths, 1); i++) {
-        const dueDate = new Date(initialDate);
-        if (hasFirstDate) {
-          dueDate.setMonth(dueDate.getMonth() + (i - 1));
-        } else {
-          dueDate.setMonth(dueDate.getMonth() + i);
-        }
-        const expectedAmt = (i === totalMonths && totalAmount % monthlyAmount !== 0)
+        const offsetMonths = hasFirstDate ? (i - 1) : i;
+        const rawDueStr = shiftDateStrByMonths(startRefStr, offsetMonths);
+        const dp = extractYearMonthParts(rawDueStr);
+        const dayMatch = String(rawDueStr || '').match(/^\d{4}[-/]\d{1,2}[-/](\d{1,2})/);
+        const dayPart = dayMatch ? dayMatch[1].padStart(2, '0') : '01';
+        const dueDateStr = `${dp.year}-${dp.month}-${dayPart}`;
+        const dueMonthKey = `${dp.year}-${dp.month}`;
+        const expectedAmt = (i === totalMonths && monthlyAmount > 0 && totalAmount % monthlyAmount !== 0)
           ? (totalAmount - (totalMonths - 1) * monthlyAmount)
           : monthlyAmount;
-        
+
         baseSchedule.push({
           monthNum: i,
-          dueDateStr: dueDate.toISOString().split('T')[0],
+          dueDateStr,
+          dueMonthKey,
           amount: expectedAmt,
+          paidDirect: 0,
           paidFromFront: 0,
           deductedFromBack: 0,
-          status: 'pending' // 'paid' | 'partial' | 'pending' | 'back_deducted' | 'back_paid'
+          excessOverMonth: 0,
+          status: 'pending' // 'paid' | 'overpaid' | 'partial' | 'pending' | 'back_deducted' | 'back_paid'
         });
       }
 
-      // Calculate full monthly installments from the front vs excess from the back
-      let fullMonths = 0;
-      let excess = 0;
-      let partialFront = 0;
-
-      if (monthlyAmount > 0) {
-        if (totalPaid < monthlyAmount) {
-          partialFront = totalPaid;
-        } else {
-          fullMonths = Math.floor(totalPaid / monthlyAmount);
-          excess = totalPaid - (fullMonths * monthlyAmount);
+      // Map recorded payments by their explicit YYYY-MM month key
+      const monthToIdx = new Map();
+      baseSchedule.forEach((row, idx) => {
+        if (!monthToIdx.has(row.dueMonthKey)) {
+          monthToIdx.set(row.dueMonthKey, idx);
         }
-      } else {
-        fullMonths = totalMonths;
+      });
+
+      let unmappedPaidPool = 0;
+      const recordedMonthsSet = new Set();
+
+      payments.forEach(p => {
+        const amt = parseArabicNumeric(p?.amount) || 0;
+        if (amt <= 0) return;
+        const parts = extractYearMonthParts(p?.paidDate);
+        const pKey = `${parts.year}-${parts.month}`;
+        if (p?.paidDate) recordedMonthsSet.add(pKey);
+
+        if (monthToIdx.has(pKey)) {
+          baseSchedule[monthToIdx.get(pKey)].paidDirect += amt;
+        } else {
+          unmappedPaidPool += amt;
+        }
+      });
+
+      // Distribute any unmapped/pre-app lump payments sequentially onto unpaid months from the front
+      if (monthlyAmount > 0 && unmappedPaidPool > 0) {
+        for (let i = 0; i < baseSchedule.length && unmappedPaidPool > 0; i++) {
+          const m = baseSchedule[i];
+          const need = Math.max(0, m.amount - m.paidDirect);
+          if (need > 0) {
+            const take = Math.min(need, unmappedPaidPool);
+            m.paidFromFront += take;
+            unmappedPaidPool -= take;
+          }
+        }
+      } else if (monthlyAmount <= 0) {
+        baseSchedule.forEach(m => { m.paidFromFront = m.amount; });
       }
 
-      // 1. Apply full months from the front
-      for (let i = 0; i < fullMonths && i < baseSchedule.length; i++) {
-        baseSchedule[i].paidFromFront = baseSchedule[i].amount;
-        baseSchedule[i].status = 'paid';
-      }
+      // Calculate total excess (overpaid amounts within specific months + leftover unmapped surplus)
+      let excess = unmappedPaidPool;
+      baseSchedule.forEach(m => {
+        const totalMonthPaid = m.paidDirect + m.paidFromFront;
+        if (monthlyAmount > 0 && totalMonthPaid > m.amount) {
+          const extra = totalMonthPaid - m.amount;
+          m.excessOverMonth = extra;
+          excess += extra;
+        }
+      });
 
-      // 2. Partial payment for first month only if total paid is less than 1 full monthly installment
-      if (partialFront > 0 && baseSchedule.length > 0) {
-        baseSchedule[0].paidFromFront = partialFront;
-        baseSchedule[0].status = 'partial';
-      }
-
-      // 3. Excess is deducted from the LAST installments backwards
+      // Deduct excess backwards from the LAST installments
       let remainingExcess = excess;
-      for (let i = baseSchedule.length - 1; i >= fullMonths && remainingExcess > 0; i--) {
+      for (let i = baseSchedule.length - 1; i >= 0 && remainingExcess > 0; i--) {
         const m = baseSchedule[i];
-        const deductAmt = Math.min(remainingExcess, m.amount);
+        const totalMonthPaid = m.paidDirect + m.paidFromFront;
+        const unpaidInMonth = Math.max(0, m.amount - totalMonthPaid);
+        if (unpaidInMonth <= 0) continue;
+        const deductAmt = Math.min(remainingExcess, unpaidInMonth);
         m.deductedFromBack = deductAmt;
         remainingExcess -= deductAmt;
+      }
 
-        if (m.deductedFromBack >= m.amount) {
+      // Finalize row display status
+      baseSchedule.forEach(m => {
+        const totalMonthPaid = m.paidDirect + m.paidFromFront;
+        if (monthlyAmount <= 0) {
+          m.status = 'paid';
+        } else if (m.excessOverMonth > 0) {
+          m.status = 'overpaid';
+        } else if (totalMonthPaid >= m.amount) {
+          m.status = 'paid';
+        } else if (m.deductedFromBack >= m.amount) {
           m.status = 'back_paid';
+        } else if (totalMonthPaid > 0 && totalMonthPaid + m.deductedFromBack >= m.amount) {
+          m.status = 'paid';
+        } else if (totalMonthPaid > 0) {
+          m.status = 'partial';
         } else if (m.deductedFromBack > 0) {
           m.status = 'back_deducted';
+        } else {
+          m.status = 'pending';
         }
-      }
+      });
 
       const schedule = baseSchedule;
       const firstDueDate = baseSchedule.length > 0 ? baseSchedule[0].dueDateStr : '—';
       const lastDueDate = baseSchedule.length > 0 ? baseSchedule[baseSchedule.length - 1].dueDateStr : '—';
 
-      // Determine the last covered installment month
-      const paidFrontEntries = baseSchedule.filter(s => s.status === 'paid');
-      let lastPaidInstallmentText = 'لم يُسدد قسط كامل بعد';
+      // Determine the last paid installment month from actual recorded payments
+      let lastPaidInstallmentText = 'لم يُسدد أي قسط بعد';
       if (isCompleted && lastDueDate !== '—') {
         lastPaidInstallmentText = `${formatPaymentMonthDisplay(lastDueDate)} (مكتمل)`;
-      } else if (paidFrontEntries.length > 0) {
-        const lastPaid = paidFrontEntries[paidFrontEntries.length - 1];
-        lastPaidInstallmentText = formatPaymentMonthDisplay(lastPaid.dueDateStr);
-      } else if (partialFront > 0 && baseSchedule.length > 0) {
-        lastPaidInstallmentText = `${formatPaymentMonthDisplay(baseSchedule[0].dueDateStr)} (جزئي)`;
-      } else if (payments.length > 0) {
-        const lastRecorded = payments[payments.length - 1];
-        lastPaidInstallmentText = formatPaymentMonthDisplay(lastRecorded.paidDate);
+      } else if (recordedMonthsSet.size > 0) {
+        const sortedMonths = Array.from(recordedMonthsSet).sort();
+        const latestKey = sortedMonths[sortedMonths.length - 1];
+        const matchedRow = monthToIdx.has(latestKey) ? baseSchedule[monthToIdx.get(latestKey)] : null;
+        if (matchedRow && matchedRow.status === 'partial') {
+          lastPaidInstallmentText = `${formatPaymentMonthDisplay(latestKey)} (جزئي: ${formatNumber(matchedRow.paidDirect + matchedRow.paidFromFront)} ج.م)`;
+        } else {
+          lastPaidInstallmentText = formatPaymentMonthDisplay(latestKey);
+        }
+      } else {
+        const paidFrontEntries = baseSchedule.filter(s => s.status === 'paid' || s.status === 'overpaid');
+        if (paidFrontEntries.length > 0) {
+          lastPaidInstallmentText = formatPaymentMonthDisplay(paidFrontEntries[paidFrontEntries.length - 1].dueDateStr);
+        }
       }
 
       const currentYearNum = new Date().getFullYear();
@@ -8921,8 +9029,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                     <tbody className="divide-y divide-gray-100 bg-white">
                       {schedule.map((sc) => {
                         const netDue = Math.max(0, sc.amount - sc.deductedFromBack);
+                        const monthPaidTotal = sc.paidDirect + sc.paidFromFront;
                         return (
-                          <tr key={sc.monthNum} className={`hover:bg-gray-50 transition-colors ${sc.deductedFromBack > 0 ? 'bg-blue-50/40' : ''}`}>
+                          <tr key={sc.monthNum} className={`hover:bg-gray-50 transition-colors ${sc.deductedFromBack > 0 ? 'bg-blue-50/40' : sc.status === 'partial' ? 'bg-amber-50/40' : ''}`}>
                             <td className="p-2 font-sans font-medium text-gray-700">الشهر {sc.monthNum}</td>
                             <td className="p-2 font-sans text-gray-600">{sc.dueDateStr}</td>
                             <td className="p-2">
@@ -8931,6 +9040,13 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                   <span className="line-through text-gray-400 font-sans">{formatNumber(sc.amount)} ج.م</span>
                                   <span className="text-[10px] text-emerald-600 font-bold block">مُسدد بالكامل من الفائض</span>
                                 </div>
+                              ) : sc.status === 'overpaid' ? (
+                                <div>
+                                  <span className="font-sans font-bold text-emerald-800">{formatNumber(monthPaidTotal)} ج.م</span>
+                                  <span className="text-[10px] text-blue-700 font-bold block font-sans">
+                                    (القسط {formatNumber(sc.amount)} + {formatNumber(sc.excessOverMonth)} ج.م زيادة لآخر قسط)
+                                  </span>
+                                </div>
                               ) : sc.deductedFromBack > 0 ? (
                                 <div>
                                   <span className="font-sans font-bold text-gray-800">{formatNumber(netDue)} ج.م</span>
@@ -8938,8 +9054,8 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                 </div>
                               ) : sc.status === 'partial' ? (
                                 <div>
-                                  <span className="font-sans font-bold text-amber-800">{formatNumber(sc.amount - sc.paidFromFront)} ج.م</span>
-                                  <span className="text-[10px] text-gray-500 block font-sans">متبقي من {formatNumber(sc.amount)}</span>
+                                  <span className="font-sans font-bold text-amber-800">دُفع {formatNumber(monthPaidTotal)} ج.م</span>
+                                  <span className="text-[10px] text-rose-600 font-bold block font-sans">متبقي {formatNumber(Math.max(0, sc.amount - monthPaidTotal))} من {formatNumber(sc.amount)}</span>
                                 </div>
                               ) : (
                                 <span className="font-sans font-bold text-gray-800">{formatNumber(sc.amount)} ج.م</span>
@@ -8948,6 +9064,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                             <td className="p-2 text-center">
                               {sc.status === 'paid' && (
                                 <span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full text-[10px] font-bold">تم السداد ✅</span>
+                              )}
+                              {sc.status === 'overpaid' && (
+                                <span className="bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full text-[10px] font-bold">تم السداد بزيادة ✅⚡</span>
                               )}
                               {sc.status === 'back_paid' && (
                                 <span className="bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full text-[10px] font-bold">سُدد من الفائض ⚡</span>
@@ -8959,7 +9078,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                               )}
                               {sc.status === 'partial' && (
                                 <span className="bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full text-[10px] font-bold font-sans">
-                                  سداد جزئي ({formatNumber(sc.paidFromFront)} ج.م) {sc.dueDateStr <= todayStr ? '⚠️' : '⏳'}
+                                  سداد جزئي ({formatNumber(monthPaidTotal)} ج.م) {sc.dueDateStr <= todayStr ? '⚠️' : '⏳'}
                                 </span>
                               )}
                               {sc.status === 'pending' && (
@@ -13276,22 +13395,29 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
           ...ch,
           servantsGroups: (ch.servantsGroups || []).map(sg => sg.id === groupId ? {
             ...sg,
-            cases: (sg.cases || []).map(c => c.id === caseObj.id ? {
-              ...c,
-              name: formValues.caseName.trim(),
-              caseName: formValues.caseName.trim(),
-              beneficiaryName: formValues.caseName.trim(),
-              nationalId: (formValues.nationalId || '').trim(),
-              projectType: formValues.projectType.trim(),
-              executedProjectType: formValues.projectType.trim(),
-              projectValue: val,
-              executedProjectValue: val,
-              installmentAmount: inst,
-              executedInstallmentAmount: inst,
-              executionDate: formValues.executionDate || c.executionDate,
-              firstInstallmentDate: formValues.firstInstallmentDate || c.firstInstallmentDate,
-              notes: (formValues.notes || '').trim()
-            } : c)
+            cases: (sg.cases || []).map(c => {
+              if (c.id !== caseObj.id) return c;
+              const targetFirstDate = formValues.firstInstallmentDate || c.firstInstallmentDate;
+              const shifted = targetFirstDate
+                ? shiftCasePaymentsByMonthChange(c, targetFirstDate, targetVisit.date)
+                : c;
+              return {
+                ...shifted,
+                name: formValues.caseName.trim(),
+                caseName: formValues.caseName.trim(),
+                beneficiaryName: formValues.caseName.trim(),
+                nationalId: (formValues.nationalId || '').trim(),
+                projectType: formValues.projectType.trim(),
+                executedProjectType: formValues.projectType.trim(),
+                projectValue: val,
+                executedProjectValue: val,
+                installmentAmount: inst,
+                executedInstallmentAmount: inst,
+                executionDate: formValues.executionDate || c.executionDate,
+                firstInstallmentDate: targetFirstDate,
+                notes: (formValues.notes || '').trim()
+              };
+            })
           } : sg)
         } : ch);
 
@@ -13450,10 +13576,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
               ...ch,
               servantsGroups: (ch.servantsGroups || []).map(sg => ({
                 ...sg,
-                cases: (sg.cases || []).map(c => ({
-                  ...c,
-                  firstInstallmentDate: chDate
-                }))
+                cases: (sg.cases || []).map(c => shiftCasePaymentsByMonthChange(c, chDate, targetVisit.date))
               }))
             };
           });
@@ -13468,10 +13591,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
               regionName: canonReg || ch.regionName,
               servantsGroups: (ch.servantsGroups || []).map(sg => ({
                 ...sg,
-                cases: (sg.cases || []).map(c => ({
-                  ...c,
-                  firstInstallmentDate: regDate
-                }))
+                cases: (sg.cases || []).map(c => shiftCasePaymentsByMonthChange(c, regDate, targetVisit.date))
               }))
             };
           });
@@ -13491,10 +13611,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
               regionName: (scope === 'region' && chCanonReg) ? chCanonReg : ch.regionName,
               servantsGroups: (ch.servantsGroups || []).map(sg => ({
                 ...sg,
-                cases: (sg.cases || []).map(c => ({
-                  ...c,
-                  firstInstallmentDate: editingVisitInfo.firstInstallmentDate
-                }))
+                cases: (sg.cases || []).map(c => shiftCasePaymentsByMonthChange(c, editingVisitInfo.firstInstallmentDate, targetVisit.date))
               }))
             };
           });
@@ -20053,10 +20170,7 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
               ...ch,
               servantsGroups: (ch.servantsGroups || []).map(sg => ({
                 ...sg,
-                cases: (sg.cases || []).map(c => ({
-                  ...c,
-                  firstInstallmentDate: chDate
-                }))
+                cases: (sg.cases || []).map(c => shiftCasePaymentsByMonthChange(c, chDate, visit.date))
               }))
             };
           });
@@ -20075,10 +20189,7 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
               villageName: vName || ch.villageName,
               servantsGroups: (ch.servantsGroups || []).map(sg => ({
                 ...sg,
-                cases: (sg.cases || []).map(c => ({
-                  ...c,
-                  firstInstallmentDate: firstInstallmentDate
-                }))
+                cases: (sg.cases || []).map(c => shiftCasePaymentsByMonthChange(c, firstInstallmentDate, visit.date))
               }))
             };
           });
@@ -20089,10 +20200,7 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
               ...ch,
               servantsGroups: (ch.servantsGroups || []).map(sg => ({
                 ...sg,
-                cases: (sg.cases || []).map(c => ({
-                  ...c,
-                  firstInstallmentDate: firstInstallmentDate
-                }))
+                cases: (sg.cases || []).map(c => shiftCasePaymentsByMonthChange(c, firstInstallmentDate, visit.date))
               }))
             };
           });
@@ -20102,10 +20210,7 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
             ...ch,
             servantsGroups: (ch.servantsGroups || []).map(sg => ({
               ...sg,
-              cases: (sg.cases || []).map(c => ({
-                ...c,
-                firstInstallmentDate: firstInstallmentDate
-              }))
+              cases: (sg.cases || []).map(c => shiftCasePaymentsByMonthChange(c, firstInstallmentDate, visit.date))
             }))
           }));
         }
@@ -22569,7 +22674,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796816799479";
+      const CLIENT_BUILD_ID = "1796819546557";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
