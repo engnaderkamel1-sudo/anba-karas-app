@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796799954542" />
+  <meta name="app-build-id" content="1796800456126" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -441,6 +441,45 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       };
     };
 
+    const countVisitEntities = (visit) => {
+      let churches = (visit?.churches || []).length;
+      let groups = 0;
+      let cases = 0;
+      (visit?.churches || []).forEach(ch => {
+        const sgs = ch.servantsGroups || [];
+        groups += sgs.length;
+        sgs.forEach(sg => {
+          cases += (sg.cases || []).length;
+        });
+      });
+      return { churches, groups, cases };
+    };
+
+    const describeVisitChange = (prevVisit, nextVisit) => {
+      if (!prevVisit || !nextVisit) return 'تعديل بيانات الزيارة';
+      const pStats = countVisitEntities(prevVisit);
+      const nStats = countVisitEntities(nextVisit);
+
+      if (nStats.cases < pStats.cases) {
+        const nextIds = new Set();
+        (nextVisit.churches || []).forEach(ch => (ch.servantsGroups || []).forEach(sg => (sg.cases || []).forEach(c => nextIds.add(c.id))));
+        const removedNames = [];
+        (prevVisit.churches || []).forEach(ch => (ch.servantsGroups || []).forEach(sg => (sg.cases || []).forEach(c => {
+          if (!nextIds.has(c.id)) removedNames.push(c.caseName || c.name || 'حالة');
+        })));
+        if (removedNames.length === 1) return `حذف الحالة (${removedNames[0]})`;
+        return `حذف (${removedNames.length || (pStats.cases - nStats.cases)}) حالة`;
+      }
+      if (nStats.cases > pStats.cases) return `إضافة (${nStats.cases - pStats.cases}) حالة`;
+      if (nStats.churches < pStats.churches) return 'حذف كنيسة من الزيارة';
+      if (nStats.churches > pStats.churches) return 'إضافة كنيسة للزيارة';
+      if (nStats.groups < pStats.groups) return 'حذف مجموعة خدام';
+      if (nStats.groups > pStats.groups) return 'إضافة مجموعة خدام';
+      if ((prevVisit.location || '') !== (nextVisit.location || '')) return `تعديل اسم الزيارة إلى (${nextVisit.location || ''})`;
+      if ((prevVisit.date || '') !== (nextVisit.date || '')) return 'تعديل تاريخ الزيارة';
+      return 'تعديل بيانات الزيارة';
+    };
+
     const StatusBadge = ({ status = 'initial', className = '', onClick = null }) => {
       const cfg = STATUS_CONFIG[status] || STATUS_CONFIG.initial;
       return (
@@ -465,6 +504,8 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     const EyeOff = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>;
     const Edit2 = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>;
     const ArrowRightLeft = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>;
+    const Undo2 = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>;
+    const Redo2 = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"/></svg>;
     const Mic = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>;
     const MapPin = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>;
     const Download = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>;
@@ -19095,6 +19136,70 @@ function App() {
       const [editingVisitSchedule, setEditingVisitSchedule] = useState(null);
 
       const [data, setData] = useState({ visitId: uuidv4(), location: '', date: new Date().toISOString().split('T')[0], churches: [], createdAt: Date.now() });
+      const dataRef = useRef(data);
+      useEffect(() => {
+        dataRef.current = data;
+      }, [data]);
+
+      // Multi-step Undo / Redo History Engine
+      const MAX_UNDO_STEPS = 30;
+      const undoStackRef = useRef([]);
+      const redoStackRef = useRef([]);
+      const isApplyingHistoryRef = useRef(false);
+      const undoActionRef = useRef(null);
+      const redoActionRef = useRef(null);
+      const undoDropdownRef = useRef(null);
+      const [showUndoDropdown, setShowUndoDropdown] = useState(false);
+      const [isApplyingHistory, setIsApplyingHistory] = useState(false);
+      const [historyMeta, setHistoryMeta] = useState({
+        undoCount: 0,
+        redoCount: 0,
+        undoTopLabel: '',
+        redoTopLabel: '',
+        undoItems: []
+      });
+
+      const cloneVisitSnapshot = (obj) => {
+        if (!obj) return null;
+        try { return JSON.parse(JSON.stringify(obj)); } catch (e) { return obj; }
+      };
+
+      const syncHistoryMeta = () => {
+        const u = undoStackRef.current;
+        const r = redoStackRef.current;
+        setHistoryMeta({
+          undoCount: u.length,
+          redoCount: r.length,
+          undoTopLabel: u.length > 0 ? u[u.length - 1].label : '',
+          redoTopLabel: r.length > 0 ? r[r.length - 1].label : '',
+          undoItems: u.slice().reverse().map(item => ({
+            id: item.id,
+            label: item.label,
+            timestamp: item.timestamp
+          }))
+        });
+      };
+
+      const pushUndoEntry = (entry) => {
+        if (!entry || isApplyingHistoryRef.current || isReadOnly) return;
+        undoStackRef.current.push(entry);
+        if (undoStackRef.current.length > MAX_UNDO_STEPS) {
+          undoStackRef.current = undoStackRef.current.slice(-MAX_UNDO_STEPS);
+        }
+        redoStackRef.current = [];
+        syncHistoryMeta();
+      };
+
+      useEffect(() => {
+        if (!showUndoDropdown) return;
+        const handleOutside = (e) => {
+          if (undoDropdownRef.current && !undoDropdownRef.current.contains(e.target)) {
+            setShowUndoDropdown(false);
+          }
+        };
+        document.addEventListener('mousedown', handleOutside);
+        return () => document.removeEventListener('mousedown', handleOutside);
+      }, [showUndoDropdown]);
 
       // Authentication State Listener & Local Session Resilience
       useEffect(() => {
@@ -19427,42 +19532,80 @@ function App() {
       };
 
       const updateData = (updater) => {
-        setData(prev => {
-          const next = typeof updater === 'function' ? updater(prev) : updater;
-          const now = Date.now();
-          next.updatedAt = now;
-          
-          // Safe cloud write ONLY triggered by explicit user actions
-          if (db && currentVisitId && !isReadOnly) {
-             setSyncStatus('syncing');
-             const latestRemote = (allVisitsRef.current || []).find(v => v.id === currentVisitId);
-             const mergedChurches = latestRemote ? mergeVisitChurches(latestRemote, next, prev) : (next.churches || []);
-             const toSave = stripUndefinedDeep({
-               ...(latestRemote || {}),
-               ...next,
-               churches: mergedChurches,
-               id: currentVisitId,
-               visitId: currentVisitId,
-               updatedAt: now
-             });
-             if (!toSave.createdAt) toSave.createdAt = now;
-             db.collection('visits').doc(currentVisitId).set(toSave)
-               .then(() => {
-                 setSyncStatus('synced');
-                 if (typeof BackupService !== 'undefined') {
-                   BackupService.notifyDataChanged(db, () => allVisitsRef.current);
-                 }
-               })
-               .catch((err) => {
-                 console.error('updateData write error:', err);
-                 setSyncStatus('error');
-                 if (err && (err.code === 'permission-denied' || err.code === 'unauthenticated')) {
-                   handleCloudAuthRejection();
-                 }
-               });
+        const prev = dataRef.current;
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        const now = Date.now();
+        next.updatedAt = now;
+
+        if (!isApplyingHistoryRef.current && !isReadOnly) {
+          const visitKey = currentVisitId || prev?.id || prev?.visitId;
+          const prevSnap = cloneVisitSnapshot(prev);
+          const nextSnap = cloneVisitSnapshot(next);
+          const pStats = countVisitEntities(prevSnap);
+          const nStats = countVisitEntities(nextSnap);
+          const sameStructure = pStats.churches === nStats.churches && pStats.groups === nStats.groups && pStats.cases === nStats.cases;
+          const top = undoStackRef.current[undoStackRef.current.length - 1];
+          if (
+            sameStructure &&
+            top &&
+            top.type === 'visit_update' &&
+            top.isActiveVisit &&
+            top.visitId === visitKey &&
+            (now - (top.lastEditedAt || 0) < 1500)
+          ) {
+            top.afterSnapshot = nextSnap;
+            top.lastEditedAt = now;
+            redoStackRef.current = [];
+            syncHistoryMeta();
+          } else {
+            pushUndoEntry({
+              id: uuidv4(),
+              type: 'visit_update',
+              visitId: visitKey,
+              isActiveVisit: true,
+              label: describeVisitChange(prevSnap, nextSnap),
+              beforeSnapshot: prevSnap,
+              afterSnapshot: nextSnap,
+              timestamp: now,
+              lastEditedAt: now
+            });
           }
-          return next;
-        });
+        }
+
+        dataRef.current = next;
+        setData(next);
+
+        // Safe cloud write ONLY triggered by explicit user actions
+        if (db && currentVisitId && !isReadOnly) {
+           setSyncStatus('syncing');
+           const latestRemote = (allVisitsRef.current || []).find(v => v.id === currentVisitId);
+           const mergedChurches = (isApplyingHistoryRef.current || !latestRemote)
+             ? (next.churches || [])
+             : mergeVisitChurches(latestRemote, next, prev);
+           const toSave = stripUndefinedDeep({
+             ...(latestRemote || {}),
+             ...next,
+             churches: mergedChurches,
+             id: currentVisitId,
+             visitId: currentVisitId,
+             updatedAt: now
+           });
+           if (!toSave.createdAt) toSave.createdAt = now;
+           db.collection('visits').doc(currentVisitId).set(toSave)
+             .then(() => {
+               setSyncStatus('synced');
+               if (typeof BackupService !== 'undefined') {
+                 BackupService.notifyDataChanged(db, () => allVisitsRef.current);
+               }
+             })
+             .catch((err) => {
+               console.error('updateData write error:', err);
+               setSyncStatus('error');
+               if (err && (err.code === 'permission-denied' || err.code === 'unauthenticated')) {
+                 handleCloudAuthRejection();
+               }
+             });
+        }
       };
 
       const handleEditVisit = (visit) => {
@@ -19484,9 +19627,20 @@ function App() {
           onConfirm: async () => {
             if(isReadOnly) { window.notifyWarning('عذراً، أنت في وضع المشاهدة فقط.'); return; }
             try {
+                const target = (allVisitsRef.current || []).find(v => v.id === visitId);
+                const wasActive = currentVisitId === visitId;
                 await db.collection('visits').doc(visitId).update({ isDeleted: true, deletedAt: Date.now() });
+                pushUndoEntry({
+                  id: uuidv4(),
+                  type: 'visit_trash',
+                  visitId,
+                  wasActive,
+                  label: `نقل زيارة (${target?.location || target?.date || 'زيارة'}) للسلة`,
+                  beforeSnapshot: target ? cloneVisitSnapshot(target) : null,
+                  timestamp: Date.now()
+                });
                 window.notifySuccess('تم نقل الزيارة إلى سلة المهملات بنجاح.');
-                if (currentVisitId === visitId) {
+                if (wasActive) {
                      const newId = uuidv4();
                      setData({ visitId: newId, location: '', date: new Date().toISOString().split('T')[0], churches: [], createdAt: Date.now() });
                      setCurrentVisitId(newId);
@@ -19502,7 +19656,16 @@ function App() {
       const handleRestoreVisit = async (visitId) => {
           if (isReadOnly) { window.notifyWarning('عذراً، أنت في وضع المشاهدة فقط.'); return; }
           try {
+              const target = (allVisitsRef.current || []).find(v => v.id === visitId);
               await db.collection('visits').doc(visitId).update({ isDeleted: false, deletedAt: firebase.firestore.FieldValue.delete() });
+              pushUndoEntry({
+                id: uuidv4(),
+                type: 'visit_restore',
+                visitId,
+                label: `استعادة زيارة (${target?.location || target?.date || 'زيارة'}) من السلة`,
+                beforeSnapshot: target ? cloneVisitSnapshot(target) : null,
+                timestamp: Date.now()
+              });
               window.notifySuccess('تم استعادة الزيارة من سلة المهملات بنجاح!');
           } catch (e) {
               console.error(e);
@@ -19520,7 +19683,17 @@ function App() {
             onConfirm: async () => {
               if (isReadOnly) { window.notifyWarning('عذراً، أنت في وضع المشاهدة فقط.'); return; }
               try {
+                  const target = (allVisitsRef.current || []).find(v => v.id === visitId);
                   await db.collection('visits').doc(visitId).delete();
+                  if (target) {
+                    pushUndoEntry({
+                      id: uuidv4(),
+                      type: 'visit_delete',
+                      label: `حذف نهائي لزيارة (${target.location || target.date || 'زيارة'})`,
+                      deletedVisits: [cloneVisitSnapshot(target)],
+                      timestamp: Date.now()
+                    });
+                  }
                   window.notifySuccess('تم حذف الزيارة نهائياً للأبد.');
               } catch (e) {
                   console.error(e);
@@ -19547,6 +19720,13 @@ function App() {
                       batch.delete(db.collection('visits').doc(v.id));
                   });
                   await batch.commit();
+                  pushUndoEntry({
+                    id: uuidv4(),
+                    type: 'visit_delete',
+                    label: `تفريغ سلة المهملات (${deletedVisits.length} زيارة)`,
+                    deletedVisits: deletedVisits.map(cloneVisitSnapshot),
+                    timestamp: Date.now()
+                  });
                   window.notifySuccess('تم إفراغ سلة المهملات بالكامل.');
               } catch(e) {
                   console.error(e);
@@ -19645,6 +19825,21 @@ function App() {
           if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
             e.preventDefault();
             setShowGlobalSearch(prev => !prev);
+            return;
+          }
+          const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+          const isEditingText = tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable);
+          if (isEditingText) return;
+          if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+            if (undoActionRef.current) {
+              e.preventDefault();
+              undoActionRef.current(1);
+            }
+          } else if ((e.ctrlKey || e.metaKey) && ((e.key === 'y' || e.key === 'Y') || (e.shiftKey && (e.key === 'z' || e.key === 'Z')))) {
+            if (redoActionRef.current) {
+              e.preventDefault();
+              redoActionRef.current();
+            }
           }
         };
         const handleBeforeUnload = (e) => {
@@ -19743,8 +19938,24 @@ function App() {
         } catch(e) {}
 
         const baseVisit = (allVisitsRef.current || []).find(v => v.id === cleanUpd.id) || null;
+        const forceExactChurches = reason === 'undo' || reason === 'redo';
         const visitRef = db.collection('visits').doc(cleanUpd.id);
         const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+
+        const recordUndoIfApplicable = () => {
+          if (!forceExactChurches && !isApplyingHistoryRef.current && baseVisit) {
+            pushUndoEntry({
+              id: uuidv4(),
+              type: 'visit_update',
+              visitId: cleanUpd.id,
+              isActiveVisit: false,
+              label: (activityInfo && activityInfo.action) ? activityInfo.action : describeVisitChange(baseVisit, cleanUpd),
+              beforeSnapshot: cloneVisitSnapshot(baseVisit),
+              afterSnapshot: cloneVisitSnapshot({ ...baseVisit, ...cleanUpd }),
+              timestamp: Date.now()
+            });
+          }
+        };
 
         const recordAudit = () => {
           if (activityInfo && currentUser && typeof AuthService !== 'undefined' && typeof AuthService.logActivity === 'function') {
@@ -19756,9 +19967,10 @@ function App() {
           const offlineDoc = stripUndefinedDeep({
             ...(baseVisit || {}),
             ...cleanUpd,
-            churches: baseVisit ? mergeVisitChurches(baseVisit, cleanUpd, baseVisit) : (cleanUpd.churches || []),
+            churches: (!forceExactChurches && baseVisit) ? mergeVisitChurches(baseVisit, cleanUpd, baseVisit) : (cleanUpd.churches || []),
             updatedAt: Date.now()
           });
+          recordUndoIfApplicable();
           markVisitPendingRetry(cleanUpd, reason, activityInfo);
           setSyncStatus('error');
           visitRef.set(offlineDoc)
@@ -19801,7 +20013,7 @@ function App() {
             }
 
             const fresh = doc.data();
-            const mergedChurches = mergeVisitChurches(fresh, cleanUpd, baseVisit);
+            const mergedChurches = forceExactChurches ? (cleanUpd.churches || []) : mergeVisitChurches(fresh, cleanUpd, baseVisit);
             const finalDoc = stripUndefinedDeep({
               ...fresh,
               ...cleanUpd,
@@ -19814,6 +20026,7 @@ function App() {
 
           clearVisitPendingRetry(cleanUpd.id);
           setSyncStatus(Object.keys(pendingRetriesRef.current).length > 0 ? 'error' : 'synced');
+          recordUndoIfApplicable();
           recordAudit();
           if (typeof BackupService !== 'undefined') {
             BackupService.notifyDataChanged(db, allVisitsRef.current);
@@ -19837,12 +20050,13 @@ function App() {
             const fallbackDoc = stripUndefinedDeep({
               ...(baseVisit || {}),
               ...cleanUpd,
-              churches: baseVisit ? mergeVisitChurches(baseVisit, cleanUpd, baseVisit) : (cleanUpd.churches || []),
+              churches: (!forceExactChurches && baseVisit) ? mergeVisitChurches(baseVisit, cleanUpd, baseVisit) : (cleanUpd.churches || []),
               updatedAt: Date.now()
             });
             await visitRef.set(fallbackDoc);
             clearVisitPendingRetry(cleanUpd.id);
             setSyncStatus(Object.keys(pendingRetriesRef.current).length > 0 ? 'error' : 'synced');
+            recordUndoIfApplicable();
             recordAudit();
             if (typeof BackupService !== 'undefined') {
               BackupService.notifyDataChanged(db, allVisitsRef.current);
@@ -19861,6 +20075,146 @@ function App() {
           }
         }
       };
+
+      const applyHistoryEntry = async (entry, direction) => {
+        if (!entry || isReadOnly) return false;
+        const isUndo = direction === 'undo';
+        const actionWord = isUndo ? 'التراجع عن' : 'إعادة';
+
+        if (entry.type === 'visit_update') {
+          const snap = cloneVisitSnapshot(isUndo ? entry.beforeSnapshot : entry.afterSnapshot);
+          if (!snap) return false;
+          snap.updatedAt = Date.now();
+          if (entry.isActiveVisit || currentVisitId === entry.visitId) {
+            dataRef.current = snap;
+            setData(snap);
+            if (db && entry.visitId) {
+              setSyncStatus('syncing');
+              await db.collection('visits').doc(entry.visitId).set(stripUndefinedDeep({ ...snap, id: entry.visitId, visitId: entry.visitId }));
+              setSyncStatus('synced');
+            }
+          }
+          if (viewingArchive && viewingArchive.id === entry.visitId) {
+            setViewingArchive(snap);
+          }
+          setAllVisits(prev => prev.map(v => v.id === snap.id ? snap : v));
+          if (!entry.isActiveVisit) {
+            await safeUpdateVisit(snap, isUndo ? 'undo' : 'redo', {
+              action: isUndo ? 'تراجع عن تعديل' : 'إعادة تعديل',
+              details: `${actionWord}: ${entry.label}`
+            });
+          }
+          return true;
+        }
+
+        if (entry.type === 'visit_trash') {
+          if (!db || !entry.visitId) return false;
+          if (isUndo) {
+            await db.collection('visits').doc(entry.visitId).update({ isDeleted: false, deletedAt: firebase.firestore.FieldValue.delete() });
+            if (entry.wasActive && entry.beforeSnapshot) {
+              const restored = cloneVisitSnapshot({ ...entry.beforeSnapshot, isDeleted: false });
+              dataRef.current = restored;
+              setData(restored);
+              setCurrentVisitId(entry.visitId);
+            }
+          } else {
+            await db.collection('visits').doc(entry.visitId).update({ isDeleted: true, deletedAt: Date.now() });
+          }
+          return true;
+        }
+
+        if (entry.type === 'visit_restore') {
+          if (!db || !entry.visitId) return false;
+          if (isUndo) {
+            await db.collection('visits').doc(entry.visitId).update({ isDeleted: true, deletedAt: entry.beforeSnapshot?.deletedAt || Date.now() });
+          } else {
+            await db.collection('visits').doc(entry.visitId).update({ isDeleted: false, deletedAt: firebase.firestore.FieldValue.delete() });
+          }
+          return true;
+        }
+
+        if (entry.type === 'visit_delete') {
+          if (!db || !Array.isArray(entry.deletedVisits) || entry.deletedVisits.length === 0) return false;
+          const batch = db.batch();
+          entry.deletedVisits.forEach(v => {
+            const docRef = db.collection('visits').doc(v.id);
+            if (isUndo) batch.set(docRef, stripUndefinedDeep(v));
+            else batch.delete(docRef);
+          });
+          await batch.commit();
+          return true;
+        }
+
+        return false;
+      };
+
+      const handleUndoSteps = async (stepsCount = 1) => {
+        if (isReadOnly || isApplyingHistoryRef.current || undoStackRef.current.length === 0) return;
+        const countToRun = Math.min(stepsCount, undoStackRef.current.length);
+        setShowUndoDropdown(false);
+        isApplyingHistoryRef.current = true;
+        setIsApplyingHistory(true);
+        let lastLabel = '';
+        let appliedCount = 0;
+        try {
+          for (let i = 0; i < countToRun; i++) {
+            const entry = undoStackRef.current.pop();
+            if (!entry) break;
+            const ok = await applyHistoryEntry(entry, 'undo');
+            if (ok) {
+              redoStackRef.current.push(entry);
+              lastLabel = entry.label;
+              appliedCount++;
+            } else {
+              undoStackRef.current.push(entry);
+              break;
+            }
+          }
+          syncHistoryMeta();
+          if (appliedCount === 1 && lastLabel) {
+            window.notifySuccess(`تم التراجع عن: ${lastLabel}`);
+          } else if (appliedCount > 1) {
+            window.notifySuccess(`تم التراجع عن (${formatNumber(appliedCount)}) خطوات بنجاح.`);
+          }
+        } catch (err) {
+          console.error('Undo error:', err);
+          syncHistoryMeta();
+          window.notifyError('حدث خطأ أثناء تنفيذ التراجع.');
+        } finally {
+          isApplyingHistoryRef.current = false;
+          setIsApplyingHistory(false);
+        }
+      };
+
+      const handleRedo = async () => {
+        if (isReadOnly || isApplyingHistoryRef.current || redoStackRef.current.length === 0) return;
+        isApplyingHistoryRef.current = true;
+        setIsApplyingHistory(true);
+        try {
+          const entry = redoStackRef.current.pop();
+          if (entry) {
+            const ok = await applyHistoryEntry(entry, 'redo');
+            if (ok) {
+              undoStackRef.current.push(entry);
+              syncHistoryMeta();
+              window.notifySuccess(`تمت إعادة: ${entry.label}`);
+            } else {
+              redoStackRef.current.push(entry);
+              syncHistoryMeta();
+            }
+          }
+        } catch (err) {
+          console.error('Redo error:', err);
+          syncHistoryMeta();
+          window.notifyError('حدث خطأ أثناء إعادة الخطوة.');
+        } finally {
+          isApplyingHistoryRef.current = false;
+          setIsApplyingHistory(false);
+        }
+      };
+
+      undoActionRef.current = handleUndoSteps;
+      redoActionRef.current = handleRedo;
 
       const handleStartNewVisit = (force = false) => {
         const doReset = () => {
@@ -20024,6 +20378,85 @@ function App() {
                       </div>
                     )}
                   </div>
+
+                  {!isReadOnly && (
+                    <div ref={undoDropdownRef} className="relative flex items-center bg-white/10 rounded-lg border border-white/20 shadow-sm">
+                      <button
+                        type="button"
+                        disabled={historyMeta.undoCount === 0 || isApplyingHistory}
+                        onClick={() => handleUndoSteps(1)}
+                        className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-white hover:bg-white/15 disabled:opacity-35 disabled:cursor-not-allowed rounded-r-lg transition-colors"
+                        title={historyMeta.undoCount > 0 ? `تراجع عن: ${historyMeta.undoTopLabel}` : 'لا توجد خطوات للتراجع عنها'}
+                      >
+                        <Undo2 size={14} />
+                        <span className="hidden md:inline">تراجع</span>
+                        {historyMeta.undoCount > 0 && (
+                          <span className="bg-amber-400 text-[#002f6c] text-[10px] font-black px-1.5 rounded-full font-sans leading-tight">
+                            {formatNumber(historyMeta.undoCount)}
+                          </span>
+                        )}
+                      </button>
+                      <div className="w-px h-4 bg-white/20" />
+                      <button
+                        type="button"
+                        disabled={historyMeta.redoCount === 0 || isApplyingHistory}
+                        onClick={handleRedo}
+                        className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-white hover:bg-white/15 disabled:opacity-35 disabled:cursor-not-allowed transition-colors ${historyMeta.undoCount === 0 ? 'rounded-l-lg' : ''}`}
+                        title={historyMeta.redoCount > 0 ? `إعادة: ${historyMeta.redoTopLabel}` : 'لا توجد خطوات للإعادة'}
+                      >
+                        <Redo2 size={14} />
+                        <span className="hidden md:inline">إعادة</span>
+                        {historyMeta.redoCount > 0 && (
+                          <span className="bg-emerald-400 text-[#002f6c] text-[10px] font-black px-1.5 rounded-full font-sans leading-tight">
+                            {formatNumber(historyMeta.redoCount)}
+                          </span>
+                        )}
+                      </button>
+                      {historyMeta.undoCount > 0 && (
+                        <>
+                          <div className="w-px h-4 bg-white/20" />
+                          <button
+                            type="button"
+                            disabled={isApplyingHistory}
+                            onClick={() => setShowUndoDropdown(prev => !prev)}
+                            className="px-1.5 py-1.5 text-blue-100 hover:text-white hover:bg-white/15 rounded-l-lg transition-colors"
+                            title="عرض سجل الخطوات للتراجع المتعدد"
+                          >
+                            <ChevronDown size={13} />
+                          </button>
+                        </>
+                      )}
+
+                      {showUndoDropdown && historyMeta.undoItems.length > 0 && (
+                        <div className="absolute top-full left-0 sm:right-0 sm:left-auto mt-2 w-72 sm:w-80 bg-white text-gray-800 rounded-xl shadow-2xl border border-gray-200 z-50 overflow-hidden text-right animate-fade-in">
+                          <div className="px-3 py-2.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
+                            <span className="text-xs font-bold text-[#002f6c]">سجل التعديلات للتراجع ({formatNumber(historyMeta.undoItems.length)})</span>
+                            <button type="button" onClick={() => setShowUndoDropdown(false)} className="text-gray-400 hover:text-gray-600 text-xs font-bold">✕</button>
+                          </div>
+                          <div className="max-h-64 overflow-y-auto divide-y divide-gray-100">
+                            {historyMeta.undoItems.map((item, idx) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => handleUndoSteps(idx + 1)}
+                                className="w-full text-right px-3 py-2.5 hover:bg-blue-50 transition-colors flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-gray-900 truncate">{item.label}</div>
+                                  <div className="text-[10px] text-gray-400 font-sans mt-0.5">
+                                    {new Date(item.timestamp).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                                  </div>
+                                </div>
+                                <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded shrink-0">
+                                  {idx === 0 ? 'آخر خطوة' : `تراجع ${formatNumber(idx + 1)}`}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
 <button 
                     type="button"
@@ -20695,7 +21128,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796799954542";
+      const CLIENT_BUILD_ID = "1796800456126";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
