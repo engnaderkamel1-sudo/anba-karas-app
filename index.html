@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796799807266" />
+  <meta name="app-build-id" content="1796799954542" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -10990,10 +10990,11 @@ function InstallmentsGeoView({
                                                             )}
                                                             <div>
                                                               <div className="font-bold text-xs sm:text-sm text-gray-900">{item.caseObj.caseName}</div>
-                                                            {item.caseObj.nationalId && (
-                                                              <div className="text-[10px] text-gray-500 font-sans mt-0.5">رقم قومي: {item.caseObj.nationalId}</div>
-                                                            )}
-                                                            <div className="text-[10px] text-gray-500 mt-0.5">الخدام: {item.servantsNames || '—'}</div>
+                                                              {item.caseObj.nationalId && (
+                                                                <div className="text-[10px] text-gray-500 font-sans mt-0.5">رقم قومي: {item.caseObj.nationalId}</div>
+                                                              )}
+                                                              <div className="text-[10px] text-gray-500 mt-0.5">الخدام: {item.servantsNames || '—'}</div>
+                                                            </div>
                                                           </div>
                                                           {item.isExempted ? (
                                                             <span className="bg-purple-100 text-purple-800 border border-purple-300 px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0">
@@ -13459,10 +13460,11 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                                                     )}
                                                     <div>
                                                       <div className="font-bold text-sm text-gray-900">{item.caseObj.caseName}</div>
-                                                    {item.caseObj.nationalId && (
-                                                      <div className="text-[11px] text-gray-500 font-sans mt-0.5">رقم قومي: {item.caseObj.nationalId}</div>
-                                                    )}
-                                                    <div className="text-[11px] text-gray-500 mt-1">الخدام: {item.servantsNames || '—'}</div>
+                                                      {item.caseObj.nationalId && (
+                                                        <div className="text-[11px] text-gray-500 font-sans mt-0.5">رقم قومي: {item.caseObj.nationalId}</div>
+                                                      )}
+                                                      <div className="text-[11px] text-gray-500 mt-1">الخدام: {item.servantsNames || '—'}</div>
+                                                    </div>
                                                   </div>
                                                   {item.isExempted ? (
                                                     <span className="bg-purple-100 text-purple-800 border border-purple-300 px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 shadow-xs">
@@ -20693,7 +20695,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796799807266";
+      const CLIENT_BUILD_ID = "1796799954542";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
