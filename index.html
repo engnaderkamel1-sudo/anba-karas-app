@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796805167127" />
+  <meta name="app-build-id" content="1796805661140" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -1546,7 +1546,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const pageCssSize = isServantsCompact ? 'A4 portrait' : 'A4 landscape';
       const stylesCss = `
   @page { size: ${pageCssSize}; margin: 11mm; }
-  .pdf-export-root, .pdf-export-root * { box-sizing: border-box; letter-spacing: 0 !important; word-spacing: normal !important; font-feature-settings: normal !important; }
+  .pdf-export-root, .pdf-export-root * { box-sizing: border-box; letter-spacing: 0 !important; word-spacing: 1.5px !important; font-feature-settings: normal !important; }
   .pdf-export-root {
     font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
     color: #0f172a;
@@ -1709,8 +1709,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         return handleExportPdfPrint(visitData, options);
       }
 
-      const targetWidth = parts.isServantsCompact ? 716 : 1044;
-      const captureWindowWidth = parts.isServantsCompact ? 740 : 1070;
+      const captureWidth = parts.isServantsCompact ? 800 : 1140;
 
       const prevHtmlDir = document.documentElement.getAttribute('dir') || 'rtl';
       const rootEl = document.getElementById('root');
@@ -1718,28 +1717,49 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const prevScrollX = window.scrollX || 0;
       const prevScrollY = window.scrollY || 0;
 
-      const hostWrapper = document.createElement('div');
-      hostWrapper.setAttribute('dir', 'ltr');
-      hostWrapper.style.cssText = `position:relative;top:0;left:0;width:${targetWidth}px;background:#ffffff;margin:0;padding:0;direction:ltr;pointer-events:none;`;
+      // Override html2pdf's automatic screen-centering margins so container always starts at x=0 on any viewport
+      const overrideStyle = document.createElement('style');
+      overrideStyle.id = 'pdf-capture-override-style';
+      overrideStyle.textContent = `
+        .html2pdf__overlay {
+          position: fixed !important;
+          top: 0 !important;
+          left: 0 !important;
+          right: auto !important;
+          bottom: auto !important;
+          width: ${captureWidth}px !important;
+          min-width: ${captureWidth}px !important;
+          height: auto !important;
+          overflow: visible !important;
+          opacity: 1 !important;
+          z-index: 99990 !important;
+          background: #ffffff !important;
+        }
+        .html2pdf__container {
+          position: relative !important;
+          top: 0 !important;
+          left: 0 !important;
+          right: auto !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          direction: rtl !important;
+        }
+      `;
 
-      const container = document.createElement('div');
-      container.className = 'pdf-export-root';
-      container.setAttribute('dir', 'rtl');
-      container.style.cssText = `position:static;margin:0;width:100%;background:#ffffff;padding:12px;direction:rtl;text-align:right;`;
-      container.innerHTML = `<style>${parts.stylesCss}</style>${parts.contentHtml}`;
-      hostWrapper.appendChild(container);
+      const reportNode = document.createElement('div');
+      reportNode.className = 'pdf-export-root';
+      reportNode.setAttribute('dir', 'rtl');
+      reportNode.style.cssText = 'width:100%;margin:0;padding:8px;background:#ffffff;direction:rtl;text-align:right;';
+      reportNode.innerHTML = `<style>${parts.stylesCss}</style>${parts.contentHtml}`;
 
       const loadingOverlay = document.createElement('div');
-      loadingOverlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,47,108,0.92);color:#ffffff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:Cairo,Segoe UI,Tahoma,sans-serif;direction:rtl;font-size:16px;font-weight:700;';
+      loadingOverlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,47,108,0.94);color:#ffffff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:Cairo,Segoe UI,Tahoma,sans-serif;direction:rtl;font-size:16px;font-weight:700;';
       loadingOverlay.innerHTML = `<div style="font-size:32px;">📄</div><div>جاري تجهيز وتنزيل ملف PDF...</div><div style="font-size:12px;color:#cbd5e1;font-weight:500;">${escapeHtmlForPrint(parts.safeFileName)}.pdf</div>`;
 
-      // Temporarily isolate document coordinate origin (LTR) and hide #root behind overlay
-      // so html2pdf/html2canvas never shifts RTL content off-screen
+      document.head.appendChild(overrideStyle);
       document.documentElement.setAttribute('dir', 'ltr');
       if (rootEl) rootEl.style.display = 'none';
       window.scrollTo(0, 0);
-
-      document.body.appendChild(hostWrapper);
       document.body.appendChild(loadingOverlay);
 
       try {
@@ -1749,11 +1769,11 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             margin: [8, 8, 8, 8],
             filename: `${parts.safeFileName}.pdf`,
             image: { type: 'jpeg', quality: 0.96 },
-            html2canvas: { scale: 2, useCORS: true, logging: false, scrollX: 0, scrollY: 0, windowWidth: captureWindowWidth },
+            html2canvas: { scale: 2, useCORS: true, logging: false, scrollX: 0, scrollY: 0, windowWidth: captureWidth },
             jsPDF: { unit: 'mm', format: 'a4', orientation: parts.isServantsCompact ? 'portrait' : 'landscape' },
             pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
           })
-          .from(container)
+          .from(reportNode)
           .save();
         if (window.notifySuccess) {
           window.notifySuccess(`تم تنزيل الملف (${parts.safeFileName}.pdf) بنجاح!`);
@@ -1763,7 +1783,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         console.error('Direct PDF generation error:', err);
         return handleExportPdfPrint(visitData, options);
       } finally {
-        try { document.body.removeChild(hostWrapper); } catch (e) {}
+        try { document.head.removeChild(overrideStyle); } catch (e) {}
         try { document.body.removeChild(loadingOverlay); } catch (e) {}
         if (rootEl) rootEl.style.display = prevRootDisplay;
         document.documentElement.setAttribute('dir', prevHtmlDir);
@@ -22065,7 +22085,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796805167127";
+      const CLIENT_BUILD_ID = "1796805661140";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
