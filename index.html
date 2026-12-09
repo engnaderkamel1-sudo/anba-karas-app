@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796806459843" />
+  <meta name="app-build-id" content="1796815365895" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -8248,6 +8248,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const lastDueDate = baseSchedule.length > 0 ? baseSchedule[baseSchedule.length - 1].dueDateStr : '—';
 
       // Overdue & due calculations unified with InstallmentsPage & AnalyticsPage
+      const todayStr = new Date().toISOString().split('T')[0];
       const dueInstallmentsCount = fin.dueInstallmentsCount;
       const expectedDueAmount = fin.expectedDueAmount;
       const overdueAmount = fin.overdueAmount;
@@ -12945,24 +12946,63 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
       // State for editing visit details (name, date, first installment date, etc.)
       const [editingVisitInfo, setEditingVisitInfo] = useState(null);
 
+      // Canonical region helper for consistent region matching across schedules
+      const getCanonicalRegion = (raw) => {
+        const str = raw ? String(raw).trim() : '';
+        if (!str) return '';
+        return typeof normalizeRegionName === 'function' ? normalizeRegionName(str) : str;
+      };
+
       // Handle updating payments from InstallmentModal
       const handleSavePayments = async (updatedPayments, caseMeta = {}) => {
-        if (!activeModalCaseInfo) return { ok: false };
+        if (!activeModalCaseInfo) return { ok: false, errorMsg: 'بيانات الحالة غير متاحة.' };
         const { visitId, churchId, groupId, caseObj } = activeModalCaseInfo;
         const targetVisit = activeVisits.find(v => v.id === visitId);
-        if (!targetVisit) return { ok: false };
+        if (!targetVisit) return { ok: false, errorMsg: 'لم يتم العثور على سجل الزيارة المطلوب.' };
 
-        const updatedChurches = (targetVisit.churches || []).map(ch => ch.id === churchId ? {
+        let didModify = false;
+        let updatedChurches = (targetVisit.churches || []).map(ch => ch.id === churchId ? {
           ...ch,
           servantsGroups: (ch.servantsGroups || []).map(sg => sg.id === groupId ? {
             ...sg,
-            cases: (sg.cases || []).map(c => c.id === caseObj.id ? {
-              ...c,
-              payments: updatedPayments !== undefined ? updatedPayments : c.payments,
-              ...caseMeta
-            } : c)
+            cases: (sg.cases || []).map(c => {
+              if (c.id === caseObj.id) {
+                didModify = true;
+                return {
+                  ...c,
+                  payments: updatedPayments !== undefined ? updatedPayments : c.payments,
+                  ...caseMeta
+                };
+              }
+              return c;
+            })
           } : sg)
         } : ch);
+
+        // Fallback match by case ID across the visit in case church/group changed (e.g. after transfer)
+        if (!didModify && caseObj?.id) {
+          updatedChurches = (targetVisit.churches || []).map(ch => ({
+            ...ch,
+            servantsGroups: (ch.servantsGroups || []).map(sg => ({
+              ...sg,
+              cases: (sg.cases || []).map(c => {
+                if (c.id === caseObj.id) {
+                  didModify = true;
+                  return {
+                    ...c,
+                    payments: updatedPayments !== undefined ? updatedPayments : c.payments,
+                    ...caseMeta
+                  };
+                }
+                return c;
+              })
+            }))
+          }));
+        }
+
+        if (!didModify) {
+          return { ok: false, errorMsg: 'تعذر العثور على هذه الحالة داخل الزيارة لحفظ التعديل.' };
+        }
 
         const updatedVisit = { ...targetVisit, churches: updatedChurches };
         const caseLabel = caseObj.caseName || caseObj.beneficiaryName || caseObj.name || 'حالة';
@@ -13144,11 +13184,12 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
       // Open edit visit modal (supports scope: 'all', 'region', 'church', 'custom_churches', 'custom_regions')
       const handleOpenEditVisit = (targetVisit, scope = 'all', regionName = '', churchId = '', churchName = '') => {
         if (!targetVisit) return;
+        const canonicalReqRegion = getCanonicalRegion(regionName);
         let defaultFirstDate = '';
 
         // Try to find existing date within the requested scope
         for (const ch of (targetVisit.churches || [])) {
-          if (scope === 'region' && ch.regionName !== regionName) continue;
+          if (scope === 'region' && getCanonicalRegion(ch.regionName) !== canonicalReqRegion) continue;
           if (scope === 'church' && ch.id !== churchId) continue;
           for (const sg of (ch.servantsGroups || [])) {
             for (const c of (sg.cases || [])) {
@@ -13166,7 +13207,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
           defaultFirstDate = targetVisit.firstInstallmentDate || targetVisit.date || new Date().toISOString().split('T')[0];
         }
 
-        // Initialize maps for churches and regions with their currently configured dates
+        // Initialize maps for churches and canonical regions with their currently configured dates
         const churchDatesMap = {};
         const regionDatesMap = {};
 
@@ -13183,8 +13224,9 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
           }
           churchDatesMap[ch.id] = chDate || defaultFirstDate;
 
-          if (ch.regionName && !regionDatesMap[ch.regionName]) {
-            regionDatesMap[ch.regionName] = chDate || defaultFirstDate;
+          const canonReg = getCanonicalRegion(ch.regionName);
+          if (canonReg && !regionDatesMap[canonReg]) {
+            regionDatesMap[canonReg] = chDate || defaultFirstDate;
           }
         });
 
@@ -13196,7 +13238,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
           applyFirstInstallmentToAll: true,
           notes: targetVisit.notes || '',
           scopeType: scope, // 'all' | 'region' | 'church' | 'custom_churches' | 'custom_regions'
-          selectedRegion: regionName,
+          selectedRegion: canonicalReqRegion,
           selectedChurchId: churchId,
           selectedChurchName: churchName,
           churchDatesMap,
@@ -13237,12 +13279,14 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
             };
           });
         } else if (scope === 'custom_regions') {
-          // Each region has its own date from regionDatesMap
+          // Each canonical region has its own date from regionDatesMap
           updatedChurches = updatedChurches.map(ch => {
-            const regDate = (editingVisitInfo.regionDatesMap && editingVisitInfo.regionDatesMap[ch.regionName]) || editingVisitInfo.firstInstallmentDate;
+            const canonReg = getCanonicalRegion(ch.regionName);
+            const regDate = (editingVisitInfo.regionDatesMap && editingVisitInfo.regionDatesMap[canonReg]) || editingVisitInfo.firstInstallmentDate;
             if (!regDate) return ch;
             return {
               ...ch,
+              regionName: canonReg || ch.regionName,
               servantsGroups: (ch.servantsGroups || []).map(sg => ({
                 ...sg,
                 cases: (sg.cases || []).map(c => ({
@@ -13253,9 +13297,10 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
             };
           });
         } else if (editingVisitInfo.applyFirstInstallmentToAll && editingVisitInfo.firstInstallmentDate) {
+          const targetCanonicalReg = getCanonicalRegion(editingVisitInfo.selectedRegion);
           updatedChurches = updatedChurches.map(ch => {
-            // Check scope filter
-            const matchesRegion = scope !== 'region' || ch.regionName === editingVisitInfo.selectedRegion;
+            const chCanonReg = getCanonicalRegion(ch.regionName);
+            const matchesRegion = scope !== 'region' || chCanonReg === targetCanonicalReg;
             const matchesChurch = scope !== 'church' || ch.id === editingVisitInfo.selectedChurchId;
 
             if (!matchesRegion || !matchesChurch) {
@@ -13264,6 +13309,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
 
             return {
               ...ch,
+              regionName: (scope === 'region' && chCanonReg) ? chCanonReg : ch.regionName,
               servantsGroups: (ch.servantsGroups || []).map(sg => ({
                 ...sg,
                 cases: (sg.cases || []).map(c => ({
@@ -13331,11 +13377,9 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
       const triggerBatchPayment = (scopeTitle, casesArray, targetVisitId) => {
         const eligibleCases = (casesArray || []).filter(item => {
           const c = item.caseObj || item;
-          if (c.status !== 'executed' || c.isExempted) return false;
-          const total = parseFloat(c.executedProjectValue || c.projectValue) || 0;
-          const payments = c.payments || [];
-          const paid = payments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-          return (total - paid) > 0;
+          if (c.status !== 'executed') return false;
+          const fin = computeExecutedCaseFinancials(c, item.visitDate || '');
+          return !fin.isExempted && !fin.isCompleted && fin.remainingAmt > 0;
         });
 
         if (eligibleCases.length === 0) {
@@ -13420,6 +13464,10 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
             return { ok: false, errorMsg: (res && res.errorMsg) || 'تعذر حفظ السداد المجمع على الخادم.' };
           }
           if (res.offline) anyOffline = true;
+        }
+
+        if (totalPaidCasesCount === 0) {
+          return { ok: false, errorMsg: 'لم يتم العثور على أي حالات مؤهلة للتسديد الفعلي داخل هذا النطاق.' };
         }
 
         if (allOk) {
@@ -14926,11 +14974,18 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setEditingVisitInfo(prev => ({ 
-                            ...prev, 
-                            scopeType: 'region',
-                            selectedRegion: prev.selectedRegion || ((allVisits.find(v => v.id === prev.visitId)?.churches || [])[0]?.regionName || '')
-                          }))}
+                          onClick={() => setEditingVisitInfo(prev => {
+                            const targetV = allVisits.find(v => v.id === prev.visitId);
+                            const firstCanonReg = getCanonicalRegion((targetV?.churches || [])[0]?.regionName);
+                            const nextReg = getCanonicalRegion(prev.selectedRegion) || firstCanonReg;
+                            const nextDate = (nextReg && prev.regionDatesMap && prev.regionDatesMap[nextReg]) || prev.firstInstallmentDate;
+                            return {
+                              ...prev,
+                              scopeType: 'region',
+                              selectedRegion: nextReg,
+                              firstInstallmentDate: nextDate
+                            };
+                          })}
                           className={`py-1.5 px-2 rounded-lg font-bold text-xs transition-all border ${
                             editingVisitInfo.scopeType === 'region'
                               ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
@@ -14954,12 +15009,15 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                           type="button"
                           onClick={() => setEditingVisitInfo(prev => {
                             const firstCh = (allVisits.find(v => v.id === prev.visitId)?.churches || [])[0];
+                            const nextChId = prev.selectedChurchId || (firstCh?.id || '');
+                            const nextDate = (nextChId && prev.churchDatesMap && prev.churchDatesMap[nextChId]) || prev.firstInstallmentDate;
                             return {
                               ...prev,
                               scopeType: 'church',
-                              selectedRegion: prev.selectedRegion || (firstCh?.regionName || ''),
-                              selectedChurchId: prev.selectedChurchId || (firstCh?.id || ''),
-                              selectedChurchName: prev.selectedChurchName || (firstCh?.churchName || '')
+                              selectedRegion: getCanonicalRegion(prev.selectedRegion) || getCanonicalRegion(firstCh?.regionName),
+                              selectedChurchId: nextChId,
+                              selectedChurchName: prev.selectedChurchName || (firstCh?.churchName || ''),
+                              firstInstallmentDate: nextDate
                             };
                           })}
                           className={`py-1.5 px-2 rounded-lg font-bold text-xs transition-all border ${
@@ -14986,13 +15044,20 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                       {/* Region Selector if scope is region */}
                       {editingVisitInfo.scopeType === 'region' && (() => {
                         const targetV = allVisits.find(v => v.id === editingVisitInfo.visitId);
-                        const regList = Array.from(new Set((targetV?.churches || []).map(ch => ch.regionName).filter(Boolean)));
+                        const regList = Array.from(new Set((targetV?.churches || []).map(ch => getCanonicalRegion(ch.regionName)).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ar'));
                         return (
                           <div className="mt-2.5">
                             <label className="block font-bold text-gray-700 text-[11px] mb-1">اختر المنطقة المستهدفة:</label>
                             <select
-                              value={editingVisitInfo.selectedRegion}
-                              onChange={(e) => setEditingVisitInfo(prev => ({ ...prev, selectedRegion: e.target.value }))}
+                              value={getCanonicalRegion(editingVisitInfo.selectedRegion)}
+                              onChange={(e) => {
+                                const reg = e.target.value;
+                                setEditingVisitInfo(prev => ({
+                                  ...prev,
+                                  selectedRegion: reg,
+                                  firstInstallmentDate: (prev.regionDatesMap && prev.regionDatesMap[reg]) || prev.firstInstallmentDate
+                                }));
+                              }}
                               className="w-full rounded-xl border border-gray-300 bg-white p-2 text-xs font-bold text-gray-800 outline-none focus:border-[#002f6c]"
                             >
                               {regList.map(r => (
@@ -15006,7 +15071,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                       {/* Comprehensive Multi-Region Table if scope is custom_regions */}
                       {editingVisitInfo.scopeType === 'custom_regions' && (() => {
                         const targetV = allVisits.find(v => v.id === editingVisitInfo.visitId);
-                        const regList = Array.from(new Set((targetV?.churches || []).map(ch => ch.regionName).filter(Boolean)));
+                        const regList = Array.from(new Set((targetV?.churches || []).map(ch => getCanonicalRegion(ch.regionName)).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ar'));
                         return (
                           <div className="mt-3 pt-2.5 border-t border-blue-200">
                             <div className="flex items-center justify-between mb-2">
@@ -15029,7 +15094,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                             </div>
                             <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
                               {regList.map(regName => {
-                                const churchesCountInReg = (targetV?.churches || []).filter(c => c.regionName === regName).length;
+                                const churchesCountInReg = (targetV?.churches || []).filter(c => getCanonicalRegion(c.regionName) === regName).length;
                                 return (
                                   <div key={regName} className="flex items-center justify-between gap-2 p-1.5 bg-white rounded-xl border border-gray-200">
                                     <div className="min-w-0 flex-1">
@@ -15074,19 +15139,21 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                             <select
                               value={editingVisitInfo.selectedChurchId}
                               onChange={(e) => {
-                                const selectedCh = chList.find(c => c.id === e.target.value);
+                                const cId = e.target.value;
+                                const selectedCh = chList.find(c => c.id === cId);
                                 setEditingVisitInfo(prev => ({
                                   ...prev,
-                                  selectedChurchId: e.target.value,
+                                  selectedChurchId: cId,
                                   selectedChurchName: selectedCh ? selectedCh.churchName : prev.selectedChurchName,
-                                  selectedRegion: selectedCh ? selectedCh.regionName : prev.selectedRegion
+                                  selectedRegion: selectedCh ? getCanonicalRegion(selectedCh.regionName) : prev.selectedRegion,
+                                  firstInstallmentDate: (prev.churchDatesMap && prev.churchDatesMap[cId]) || prev.firstInstallmentDate
                                 }));
                               }}
                               className="w-full rounded-xl border border-gray-300 bg-white p-2 text-xs font-bold text-gray-800 outline-none focus:border-[#002f6c]"
                             >
                               {chList.map(c => (
                                 <option key={c.id} value={c.id}>
-                                  {c.churchName} ({c.regionName})
+                                  {c.churchName} ({getCanonicalRegion(c.regionName)})
                                 </option>
                               ))}
                             </select>
@@ -19722,6 +19789,12 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
       const [date, setDate] = useState(visit.date || '');
       const [notes, setNotes] = useState(visit.notes || '');
 
+      const getCanonicalReg = (ch) => {
+        const raw = (ch && ch.regionName ? String(ch.regionName).trim() : '');
+        if (!raw) return '';
+        return typeof normalizeRegionName === 'function' ? normalizeRegionName(raw) : raw;
+      };
+
       // Determine default first installment date
       let defaultFirstDate = '';
       for (const ch of (visit.churches || [])) {
@@ -19740,12 +19813,9 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
         defaultFirstDate = visit.firstInstallmentDate || visit.date || new Date().toISOString().split('T')[0];
       }
 
-      const [firstInstallmentDate, setFirstInstallmentDate] = useState(defaultFirstDate);
-      const [scopeType, setScopeType] = useState('all'); // 'all' | 'region' | 'church' | 'custom_churches'
-      const [selectedRegion, setSelectedRegion] = useState((visit.churches || [])[0]?.regionName || '');
-      const [selectedChurchId, setSelectedChurchId] = useState((visit.churches || [])[0]?.id || '');
+      const uniqueRegions = Array.from(new Set((visit.churches || []).map(ch => getCanonicalReg(ch)).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ar'));
 
-      // Initialize map of church dates
+      // Initialize map of church dates and canonical region dates
       const [churchDatesMap, setChurchDatesMap] = useState(() => {
         const map = {};
         (visit.churches || []).forEach(ch => {
@@ -19761,7 +19831,22 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
         return map;
       });
 
-      const uniqueRegions = Array.from(new Set((visit.churches || []).map(c => c.regionName).filter(Boolean)));
+      const regionDatesMapInit = {};
+      (visit.churches || []).forEach(ch => {
+        const reg = getCanonicalReg(ch);
+        if (!reg || regionDatesMapInit[reg]) return;
+        for (const sg of (ch.servantsGroups || [])) {
+          for (const c of (sg.cases || [])) {
+            if (c.firstInstallmentDate) { regionDatesMapInit[reg] = c.firstInstallmentDate; break; }
+          }
+          if (regionDatesMapInit[reg]) break;
+        }
+      });
+
+      const [firstInstallmentDate, setFirstInstallmentDate] = useState(defaultFirstDate);
+      const [scopeType, setScopeType] = useState('all'); // 'all' | 'region' | 'church' | 'custom_churches'
+      const [selectedRegion, setSelectedRegion] = useState(uniqueRegions[0] || '');
+      const [selectedChurchId, setSelectedChurchId] = useState((visit.churches || [])[0]?.id || '');
 
       const handleSubmit = async (e) => {
         if (e) e.preventDefault();
@@ -19789,9 +19874,17 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
           });
         } else if (scopeType === 'region') {
           updatedChurches = updatedChurches.map(ch => {
-            if (ch.regionName !== selectedRegion) return ch;
+            if (getCanonicalReg(ch) !== selectedRegion) return ch;
+            const rawReg = ch.regionName || '';
+            let vName = ch.villageName || '';
+            if (!vName) {
+              if (rawReg.includes('البلد')) vName = 'أبو قرقاص البلد';
+              else if (rawReg.includes('قطوش')) vName = 'قطوشة';
+            }
             return {
               ...ch,
+              regionName: selectedRegion || ch.regionName,
+              villageName: vName || ch.villageName,
               servantsGroups: (ch.servantsGroups || []).map(sg => ({
                 ...sg,
                 cases: (sg.cases || []).map(c => ({
@@ -19833,7 +19926,7 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
           ...visit,
           location: trimmedLoc,
           date: date,
-          firstInstallmentDate: firstInstallmentDate,
+          firstInstallmentDate: scopeType === 'all' ? firstInstallmentDate : (visit.firstInstallmentDate || firstInstallmentDate),
           notes: notes.trim(),
           churches: updatedChurches,
           updatedAt: Date.now()
@@ -19920,21 +20013,35 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs text-center font-bold">
                     <button
                       type="button"
-                      onClick={() => setScopeType('all')}
+                      onClick={() => {
+                        setScopeType('all');
+                        setFirstInstallmentDate(defaultFirstDate);
+                      }}
                       className={`py-1.5 px-2 rounded-lg border transition-all ${scopeType === 'all' ? 'bg-[#002f6c] text-white border-[#002f6c] shadow-xs' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'}`}
                     >
                       🏛️ النزلة بالكامل
                     </button>
                     <button
                       type="button"
-                      onClick={() => setScopeType('region')}
+                      onClick={() => {
+                        setScopeType('region');
+                        const targetReg = selectedRegion || uniqueRegions[0] || '';
+                        if (targetReg && regionDatesMapInit[targetReg]) {
+                          setFirstInstallmentDate(regionDatesMapInit[targetReg]);
+                        }
+                      }}
                       className={`py-1.5 px-2 rounded-lg border transition-all ${scopeType === 'region' ? 'bg-amber-600 text-white border-amber-600 shadow-xs' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'}`}
                     >
                       📍 منطقة محددة
                     </button>
                     <button
                       type="button"
-                      onClick={() => setScopeType('church')}
+                      onClick={() => {
+                        setScopeType('church');
+                        if (selectedChurchId && churchDatesMap[selectedChurchId]) {
+                          setFirstInstallmentDate(churchDatesMap[selectedChurchId]);
+                        }
+                      }}
                       className={`py-1.5 px-2 rounded-lg border transition-all ${scopeType === 'church' ? 'bg-purple-600 text-white border-purple-600 shadow-xs' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'}`}
                     >
                       ⛪ كنيسة محددة
@@ -19953,7 +20060,13 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
                       <label className="block text-xs font-bold text-gray-700 mb-1">اختر المنطقة:</label>
                       <select
                         value={selectedRegion}
-                        onChange={(e) => setSelectedRegion(e.target.value)}
+                        onChange={(e) => {
+                          const reg = e.target.value;
+                          setSelectedRegion(reg);
+                          if (reg && regionDatesMapInit[reg]) {
+                            setFirstInstallmentDate(regionDatesMapInit[reg]);
+                          }
+                        }}
                         className="w-full rounded-lg border border-gray-300 p-2 text-xs font-bold text-[#002f6c] bg-white outline-none"
                       >
                         {uniqueRegions.map(r => (
@@ -19968,11 +20081,17 @@ function UserProfileModal({ currentUser, onClose, onProfileUpdated }) {
                       <label className="block text-xs font-bold text-gray-700 mb-1">اختر الكنيسة:</label>
                       <select
                         value={selectedChurchId}
-                        onChange={(e) => setSelectedChurchId(e.target.value)}
+                        onChange={(e) => {
+                          const cId = e.target.value;
+                          setSelectedChurchId(cId);
+                          if (cId && churchDatesMap[cId]) {
+                            setFirstInstallmentDate(churchDatesMap[cId]);
+                          }
+                        }}
                         className="w-full rounded-lg border border-gray-300 p-2 text-xs font-bold text-[#002f6c] bg-white outline-none"
                       >
                         {(visit.churches || []).map(ch => (
-                          <option key={ch.id} value={ch.id}>{ch.churchName} ({ch.regionName || 'عام'})</option>
+                          <option key={ch.id} value={ch.id}>{ch.churchName} ({getCanonicalReg(ch) || 'عام'})</option>
                         ))}
                       </select>
                     </div>
@@ -21799,18 +21918,47 @@ function App() {
                visitDate={quickActionModalCase.visitDate || ''}
                onSavePayments={async (updatedPayments, caseMeta = {}) => {
                  const targetVisit = allVisits.find(v => v.id === quickActionModalCase.visitId);
-                 if (!targetVisit) return { ok: false };
-                 const updatedChurches = (targetVisit.churches || []).map(ch => ch.id === quickActionModalCase.churchId ? {
+                 if (!targetVisit) return { ok: false, errorMsg: 'لم يتم العثور على الزيارة المطلوبة.' };
+                 let didModify = false;
+                 let updatedChurches = (targetVisit.churches || []).map(ch => ch.id === quickActionModalCase.churchId ? {
                    ...ch,
                    servantsGroups: (ch.servantsGroups || []).map(sg => sg.id === quickActionModalCase.groupId ? {
                      ...sg,
-                     cases: (sg.cases || []).map(c => c.id === quickActionModalCase.caseObj.id ? {
-                       ...c,
-                       payments: updatedPayments !== undefined ? updatedPayments : c.payments,
-                       ...caseMeta
-                     } : c)
+                     cases: (sg.cases || []).map(c => {
+                       if (c.id === quickActionModalCase.caseObj.id) {
+                         didModify = true;
+                         return {
+                           ...c,
+                           payments: updatedPayments !== undefined ? updatedPayments : c.payments,
+                           ...caseMeta
+                         };
+                       }
+                       return c;
+                     })
                    } : sg)
                  } : ch);
+                 if (!didModify && quickActionModalCase.caseObj?.id) {
+                   updatedChurches = (targetVisit.churches || []).map(ch => ({
+                     ...ch,
+                     servantsGroups: (ch.servantsGroups || []).map(sg => ({
+                       ...sg,
+                       cases: (sg.cases || []).map(c => {
+                         if (c.id === quickActionModalCase.caseObj.id) {
+                           didModify = true;
+                           return {
+                             ...c,
+                             payments: updatedPayments !== undefined ? updatedPayments : c.payments,
+                             ...caseMeta
+                           };
+                         }
+                         return c;
+                       })
+                     }))
+                   }));
+                 }
+                 if (!didModify) {
+                   return { ok: false, errorMsg: 'تعذر العثور على هذه الحالة داخل الزيارة لحفظ التعديل.' };
+                 }
                  const caseLabel = quickActionModalCase.caseObj.caseName || quickActionModalCase.caseObj.name || 'حالة';
                  const res = await safeUpdateVisit(
                    { ...targetVisit, churches: updatedChurches },
@@ -21839,13 +21987,14 @@ function App() {
            <ConfirmDialogModal />
            {editingVisitSchedule && (
              <EditVisitScheduleModal
-               visit={editingVisitSchedule}
+               visit={allVisits.find(v => v.id === editingVisitSchedule.id) || editingVisitSchedule}
                onSave={async (upd) => {
                  const res = await safeUpdateVisit(upd, 'editVisitSchedule', {
                    action: 'تعديل جدول النزلة',
                    details: `تعديل بيانات ومواعيد أقساط زيارة (${upd.location || upd.date || upd.id}).`
                  });
                  if (res && res.ok) {
+                   setEditingVisitSchedule(prev => (prev && prev.id === upd.id) ? upd : prev);
                    if (viewingArchive && viewingArchive.id === upd.id) {
                      setViewingArchive(upd);
                    }
@@ -22143,7 +22292,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796806459843";
+      const CLIENT_BUILD_ID = "1796815365895";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
