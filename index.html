@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796710900532" />
+  <meta name="app-build-id" content="1796799807266" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -332,6 +332,115 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       };
     };
 
+    /**
+     * Transfer one or more cases within the same visit to either an existing church
+     * or a newly created church inside that visit. Preserves all case fields and payments.
+     */
+    const transferCasesWithinVisit = (visit, caseIds, targetConfig) => {
+      if (!visit || !Array.isArray(caseIds) || caseIds.length === 0 || !targetConfig) {
+        return { changed: false, updatedVisit: visit, movedCount: 0, movedNames: [], sourceChurches: [], targetChurchName: '' };
+      }
+
+      const idSet = new Set(caseIds);
+      const isNewChurch = targetConfig.mode === 'new_church';
+      const targetChurchId = isNewChurch ? null : targetConfig.targetChurchId;
+      const targetChurch = isNewChurch
+        ? null
+        : (visit.churches || []).find(ch => ch.id === targetChurchId);
+
+      if (!isNewChurch && !targetChurch) {
+        return { changed: false, updatedVisit: visit, movedCount: 0, movedNames: [], sourceChurches: [], targetChurchName: '' };
+      }
+
+      let resolvedGroupId = targetConfig.targetGroupId || '';
+      const createNewGroupInExisting = !isNewChurch && (
+        resolvedGroupId === '__new__' ||
+        !resolvedGroupId && (!targetChurch.servantsGroups || targetChurch.servantsGroups.length === 0)
+      );
+      if (!isNewChurch && !createNewGroupInExisting && !resolvedGroupId) {
+        resolvedGroupId = targetChurch.servantsGroups[0].id;
+      }
+
+      const movedCases = [];
+      const movedNames = [];
+      const sourceChurchSet = new Set();
+
+      const strippedChurches = (visit.churches || []).map(ch => {
+        const updatedGroups = (ch.servantsGroups || []).map(sg => {
+          const remaining = [];
+          (sg.cases || []).forEach(c => {
+            const isTargetSameLocation = !isNewChurch && ch.id === targetChurchId && !createNewGroupInExisting && sg.id === resolvedGroupId;
+            if (idSet.has(c.id) && !isTargetSameLocation) {
+              movedCases.push(c);
+              movedNames.push(c.caseName || c.name || 'حالة');
+              sourceChurchSet.add(ch.churchName || 'كنيسة غير محددة');
+            } else {
+              remaining.push(c);
+            }
+          });
+          return remaining.length === (sg.cases || []).length ? sg : { ...sg, cases: remaining };
+        });
+        return { ...ch, servantsGroups: updatedGroups };
+      });
+
+      if (movedCases.length === 0) {
+        return { changed: false, updatedVisit: visit, movedCount: 0, movedNames: [], sourceChurches: [], targetChurchName: '' };
+      }
+
+      let finalChurches = strippedChurches;
+      let targetChurchName = '';
+
+      if (isNewChurch) {
+        const rawRegion = (targetConfig.regionName || '').trim();
+        const canonicalRegion = rawRegion
+          ? (typeof normalizeRegionName === 'function' ? normalizeRegionName(rawRegion) : rawRegion)
+          : 'منطقة غير محددة';
+        const cleanChurchName = (targetConfig.churchName || '').trim() || 'كنيسة جديدة';
+        const newChurch = {
+          id: uuidv4(),
+          regionName: canonicalRegion,
+          villageName: (targetConfig.villageName || '').trim(),
+          churchName: cleanChurchName,
+          servantsGroups: [{
+            id: uuidv4(),
+            servantsNames: (targetConfig.servantsNames || '').trim(),
+            cases: movedCases
+          }]
+        };
+        finalChurches = [newChurch, ...strippedChurches];
+        targetChurchName = cleanChurchName;
+      } else {
+        targetChurchName = targetChurch.churchName || 'كنيسة';
+        finalChurches = strippedChurches.map(ch => {
+          if (ch.id !== targetChurchId) return ch;
+          const groups = ch.servantsGroups || [];
+          if (createNewGroupInExisting) {
+            const newGroup = {
+              id: uuidv4(),
+              servantsNames: (targetConfig.newServantsNames || '').trim(),
+              cases: movedCases
+            };
+            return { ...ch, servantsGroups: [...groups, newGroup] };
+          }
+          const updatedGroups = groups.map(sg => (
+            sg.id === resolvedGroupId
+              ? { ...sg, cases: [...(sg.cases || []), ...movedCases] }
+              : sg
+          ));
+          return { ...ch, servantsGroups: updatedGroups };
+        });
+      }
+
+      return {
+        changed: true,
+        updatedVisit: { ...visit, churches: finalChurches, updatedAt: Date.now() },
+        movedCount: movedCases.length,
+        movedNames,
+        sourceChurches: Array.from(sourceChurchSet),
+        targetChurchName
+      };
+    };
+
     const StatusBadge = ({ status = 'initial', className = '', onClick = null }) => {
       const cfg = STATUS_CONFIG[status] || STATUS_CONFIG.initial;
       return (
@@ -355,6 +464,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     const Eye = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>;
     const EyeOff = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>;
     const Edit2 = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>;
+    const ArrowRightLeft = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>;
     const Mic = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>;
     const MapPin = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>;
     const Download = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>;
@@ -1245,7 +1355,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
 // ================================================================
 // MODULE: components/ExecutionModal.js
 // ================================================================
-    function ExecutionModal({ caseData, churchName, onSave, onClose }) {
+    function ExecutionModal({ caseData, churchName, onSave, onClose, onRequestTransfer = null }) {
       const [status, setStatus] = useState(caseData?.status || 'executed');
       const [executedProjectType, setExecutedProjectType] = useState(caseData?.executedProjectType || caseData?.projectType || '');
       const [executedProjectValue, setExecutedProjectValue] = useState(caseData?.executedProjectValue ?? caseData?.projectValue ?? '');
@@ -1357,11 +1467,26 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
               )}
             </div>
 
-            <div className="p-4 border-t border-gray-100 bg-gray-50 flex justify-end gap-2 shrink-0">
-              <button onClick={onClose} className="px-5 py-2 rounded-md text-sm font-medium text-gray-600 hover:bg-gray-200 transition-colors">إلغاء</button>
-              <button onClick={handleSave} className="px-6 py-2 rounded-md text-sm font-medium text-white bg-[#002f6c] hover:bg-[#001f4c] transition-colors shadow-sm">
-                حفظ وتحديث الحالة
-              </button>
+            <div className="p-4 border-t border-gray-100 bg-gray-50 flex items-center justify-between gap-2 shrink-0">
+              <div>
+                {onRequestTransfer && caseData && (
+                  <button
+                    type="button"
+                    onClick={() => onRequestTransfer(caseData)}
+                    className="px-3.5 py-2 rounded-md text-xs sm:text-sm font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors flex items-center gap-1.5"
+                    title="نقل الحالة إلى كنيسة أخرى في نفس الزيارة"
+                  >
+                    <ArrowRightLeft size={15} />
+                    <span>نقل لكنيسة</span>
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={onClose} className="px-5 py-2 rounded-md text-sm font-medium text-gray-600 hover:bg-gray-200 transition-colors">إلغاء</button>
+                <button onClick={handleSave} className="px-6 py-2 rounded-md text-sm font-medium text-white bg-[#002f6c] hover:bg-[#001f4c] transition-colors shadow-sm">
+                  حفظ وتحديث الحالة
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1722,7 +1847,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     }
 
     // --- CASE MODAL ---
-    function CaseModal({ caseData, onSave, onClose }) {
+    function CaseModal({ caseData, onSave, onClose, onRequestTransfer = null }) {
       const [formData, setFormData] = useState(caseData || {
         id: uuidv4(), name: '', projectType: '', projectValue: '', installmentAmount: '', notes: '',
         status: 'initial', executedProjectType: '', executedProjectValue: '', executedInstallmentAmount: '',
@@ -1828,9 +1953,24 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                 <MicInput value={formData.notes} onValueChange={(v) => setFormData({...formData, notes: v})} placeholder="أي ملاحظات إضافية" />
               </div>
             </div>
-            <div className="p-4 border-t border-gray-100 bg-gray-50 flex justify-end gap-2 shrink-0">
-              <button onClick={onClose} className="px-5 py-2 rounded-md text-sm font-medium text-gray-600 hover:bg-gray-200 transition-colors">إلغاء</button>
-              <button onClick={handleSave} className="px-5 py-2 rounded-md text-sm font-medium text-white bg-[#002f6c] hover:bg-[#001f4c] transition-colors shadow-sm">حفظ الحالة</button>
+            <div className="p-4 border-t border-gray-100 bg-gray-50 flex items-center justify-between gap-2 shrink-0">
+              <div>
+                {caseData && onRequestTransfer && (
+                  <button
+                    type="button"
+                    onClick={() => onRequestTransfer(caseData)}
+                    className="px-3.5 py-2 rounded-md text-xs sm:text-sm font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors flex items-center gap-1.5"
+                    title="نقل الحالة إلى كنيسة أخرى في نفس الزيارة"
+                  >
+                    <ArrowRightLeft size={15} />
+                    <span>نقل لكنيسة</span>
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={onClose} className="px-5 py-2 rounded-md text-sm font-medium text-gray-600 hover:bg-gray-200 transition-colors">إلغاء</button>
+                <button onClick={handleSave} className="px-5 py-2 rounded-md text-sm font-medium text-white bg-[#002f6c] hover:bg-[#001f4c] transition-colors shadow-sm">حفظ الحالة</button>
+              </div>
             </div>
           </div>
         </div>
@@ -2007,6 +2147,438 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     }
 
 
+    // --- TRANSFER CASE(S) MODAL (SINGLE OR BULK WITHIN SAME VISIT) ---
+    function TransferCaseModal({ visit, initialCaseIds = [], onConfirmTransfer, onClose }) {
+      const allVisitCases = React.useMemo(() => {
+        const list = [];
+        (visit?.churches || []).forEach(ch => {
+          (ch.servantsGroups || []).forEach(sg => {
+            (sg.cases || []).forEach(c => {
+              list.push({
+                id: c.id,
+                name: c.caseName || c.name || 'حالة بدون اسم',
+                projectType: c.executedProjectType || c.projectType || '',
+                churchId: ch.id,
+                churchName: ch.churchName || 'كنيسة غير محددة',
+                regionName: ch.regionName || '',
+                villageName: ch.villageName || '',
+                groupId: sg.id,
+                servantsNames: sg.servantsNames || ''
+              });
+            });
+          });
+        });
+        return list;
+      }, [visit]);
+
+      const existingRegions = React.useMemo(() => {
+        const s = new Set();
+        (visit?.churches || []).forEach(ch => {
+          if (ch.regionName && ch.regionName !== 'منطقة غير محددة') s.add(ch.regionName);
+        });
+        return Array.from(s).sort((a, b) => a.localeCompare(b, 'ar'));
+      }, [visit]);
+
+      const existingVillages = React.useMemo(() => {
+        const s = new Set();
+        (visit?.churches || []).forEach(ch => {
+          if (ch.villageName) s.add(ch.villageName);
+        });
+        return Array.from(s).sort((a, b) => a.localeCompare(b, 'ar'));
+      }, [visit]);
+
+      const [selectedIds, setSelectedIds] = useState(() => new Set(initialCaseIds));
+      const [showExtraPicker, setShowExtraPicker] = useState(false);
+      const [extraSearch, setExtraSearch] = useState('');
+      const [isSaving, setIsSaving] = useState(false);
+
+      const selectedItems = React.useMemo(
+        () => allVisitCases.filter(item => selectedIds.has(item.id)),
+        [allVisitCases, selectedIds]
+      );
+
+      const sourceChurchIds = React.useMemo(
+        () => new Set(selectedItems.map(i => i.churchId)),
+        [selectedItems]
+      );
+
+      const availableTargetChurches = React.useMemo(() => {
+        const churches = visit?.churches || [];
+        if (sourceChurchIds.size === 1) {
+          const onlySrcId = Array.from(sourceChurchIds)[0];
+          return churches.filter(ch => ch.id !== onlySrcId);
+        }
+        return churches;
+      }, [visit, sourceChurchIds]);
+
+      const [mode, setMode] = useState(() => (availableTargetChurches.length > 0 ? 'existing' : 'new_church'));
+      const [targetChurchId, setTargetChurchId] = useState(() => availableTargetChurches[0]?.id || '');
+      const [targetGroupId, setTargetGroupId] = useState(() => availableTargetChurches[0]?.servantsGroups?.[0]?.id || '');
+      const [newServantsNames, setNewServantsNames] = useState('');
+
+      const [newChurchName, setNewChurchName] = useState('');
+      const [newRegionName, setNewRegionName] = useState(() => selectedItems[0]?.regionName || '');
+      const [newVillageName, setNewVillageName] = useState('');
+      const [newChurchServants, setNewChurchServants] = useState('');
+
+      React.useEffect(() => {
+        if (mode === 'existing') {
+          const valid = availableTargetChurches.some(ch => ch.id === targetChurchId);
+          if (!valid) {
+            const first = availableTargetChurches[0];
+            setTargetChurchId(first?.id || '');
+            setTargetGroupId(first?.servantsGroups?.[0]?.id || '');
+          }
+        }
+      }, [availableTargetChurches, mode, targetChurchId]);
+
+      const selectedTargetChurch = React.useMemo(
+        () => (visit?.churches || []).find(ch => ch.id === targetChurchId) || null,
+        [visit, targetChurchId]
+      );
+
+      const handleChangeTargetChurch = (chId) => {
+        setTargetChurchId(chId);
+        const ch = (visit?.churches || []).find(c => c.id === chId);
+        setTargetGroupId(ch?.servantsGroups?.[0]?.id || '');
+      };
+
+      const toggleCaseSelection = (caseId) => {
+        setSelectedIds(prev => {
+          const next = new Set(prev);
+          if (next.has(caseId)) next.delete(caseId);
+          else next.add(caseId);
+          return next;
+        });
+      };
+
+      const orderedPickableCases = React.useMemo(() => {
+        const q = extraSearch.trim().toLowerCase();
+        const filtered = allVisitCases.filter(item => {
+          if (!q) return true;
+          return (
+            item.name.toLowerCase().includes(q) ||
+            item.churchName.toLowerCase().includes(q) ||
+            item.projectType.toLowerCase().includes(q)
+          );
+        });
+        return filtered.sort((a, b) => {
+          const aSame = sourceChurchIds.has(a.churchId) ? 0 : 1;
+          const bSame = sourceChurchIds.has(b.churchId) ? 0 : 1;
+          if (aSame !== bSame) return aSame - bSame;
+          return a.churchName.localeCompare(b.churchName, 'ar');
+        });
+      }, [allVisitCases, extraSearch, sourceChurchIds]);
+
+      const handleSubmit = async (e) => {
+        if (e) e.preventDefault();
+        if (selectedIds.size === 0 || isSaving) return;
+
+        let targetConfig = null;
+        if (mode === 'existing') {
+          if (!targetChurchId) {
+            alert('برجاء اختيار الكنيسة المستهدفة.');
+            return;
+          }
+          targetConfig = {
+            mode: 'existing',
+            targetChurchId,
+            targetGroupId,
+            newServantsNames
+          };
+        } else {
+          if (!newChurchName.trim()) {
+            alert('برجاء إدخال اسم الكنيسة الجديدة.');
+            return;
+          }
+          targetConfig = {
+            mode: 'new_church',
+            churchName: newChurchName.trim(),
+            regionName: newRegionName.trim(),
+            villageName: newVillageName.trim(),
+            servantsNames: newChurchServants.trim()
+          };
+        }
+
+        setIsSaving(true);
+        try {
+          const res = await onConfirmTransfer(Array.from(selectedIds), targetConfig);
+          if (res !== false) {
+            onClose();
+          }
+        } finally {
+          setIsSaving(false);
+        }
+      };
+
+      const canSubmit = selectedIds.size > 0 && (
+        (mode === 'existing' && !!targetChurchId) ||
+        (mode === 'new_church' && !!newChurchName.trim())
+      );
+
+      return (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-[60] animate-fade-in" onClick={onClose}>
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl max-h-[92vh] overflow-hidden border border-gray-200 flex flex-col text-right" onClick={e => e.stopPropagation()}>
+            <div className="p-4 border-b border-gray-100 bg-gradient-to-l from-indigo-800 to-[#002f6c] text-white flex justify-between items-center shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-white/15 rounded-xl">
+                  <ArrowRightLeft size={20} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base sm:text-lg">نقل حالات إلى كنيسة أخرى</h3>
+                  <p className="text-[11px] sm:text-xs text-blue-100">
+                    زيارة: {visit?.location || visit?.date || 'الحالية'} — يتم نقل الحالة بجميع بياناتها وأقساطها تلقائياً
+                  </p>
+                </div>
+              </div>
+              <button type="button" onClick={onClose} className="text-white/80 hover:text-white p-1 rounded-lg">
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="flex flex-col flex-1 overflow-hidden min-h-0">
+              <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 text-xs sm:text-sm">
+                {/* Selected Cases Summary */}
+                <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-indigo-950 text-xs sm:text-sm">
+                      الحالات المحددة للنقل ({formatNumber(selectedItems.length)})
+                    </span>
+                    {allVisitCases.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowExtraPicker(p => !p)}
+                        className="text-xs font-bold text-indigo-700 hover:text-indigo-900 bg-white border border-indigo-300 px-2.5 py-1 rounded-lg shadow-2xs transition-colors"
+                      >
+                        {showExtraPicker ? 'إخفاء قائمة الحالات ▲' : '➕ إضافة أو تعديل الحالات معها'}
+                      </button>
+                    )}
+                  </div>
+
+                  {selectedItems.length === 0 ? (
+                    <div className="text-rose-700 text-xs font-bold py-1">
+                      لم يتم تحديد أي حالة بعد. اختر حالة واحدة على الأقل من القائمة أدناه.
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                      {selectedItems.map(item => (
+                        <span
+                          key={item.id}
+                          className="inline-flex items-center gap-1.5 bg-white border border-indigo-200 text-gray-800 px-2.5 py-1 rounded-lg text-xs font-bold shadow-2xs"
+                        >
+                          <span>{item.name}</span>
+                          <span className="text-[10px] font-normal text-gray-500">({item.churchName})</span>
+                          {selectedItems.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => toggleCaseSelection(item.id)}
+                              className="text-gray-400 hover:text-rose-600 mr-0.5"
+                              title="إزالة من النقل"
+                            >
+                              <X size={12} />
+                            </button>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {showExtraPicker && (
+                    <div className="mt-2 pt-2 border-t border-indigo-200 space-y-2 animate-fade-in">
+                      <input
+                        type="text"
+                        value={extraSearch}
+                        onChange={e => setExtraSearch(e.target.value)}
+                        placeholder="ابحث باسم الحالة أو الكنيسة لإضافتها مع النقل..."
+                        className="w-full text-xs border border-indigo-200 bg-white rounded-lg px-3 py-1.5 outline-none focus:border-indigo-500"
+                      />
+                      <div className="max-h-40 overflow-y-auto bg-white border border-indigo-100 rounded-lg divide-y divide-gray-100">
+                        {orderedPickableCases.map(item => {
+                          const checked = selectedIds.has(item.id);
+                          return (
+                            <label
+                              key={item.id}
+                              className={`flex items-center justify-between gap-2 px-3 py-2 cursor-pointer text-xs hover:bg-indigo-50/50 ${checked ? 'bg-indigo-50/70 font-bold' : ''}`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleCaseSelection(item.id)}
+                                  className="rounded border-gray-300 text-indigo-700 focus:ring-indigo-500"
+                                />
+                                <span className="truncate text-gray-900">{item.name}</span>
+                                {item.projectType && (
+                                  <span className="text-[10px] text-gray-500 truncate">({item.projectType})</span>
+                                )}
+                              </div>
+                              <span className="text-[10px] bg-gray-100 text-gray-600 px-2 py-0.5 rounded shrink-0">
+                                {item.churchName}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Mode Selector */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-2">اختر الوجهة داخل نفس الزيارة:</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={availableTargetChurches.length === 0}
+                      onClick={() => setMode('existing')}
+                      className={`p-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                        mode === 'existing'
+                          ? 'bg-[#002f6c] text-white border-[#002f6c] shadow-sm'
+                          : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100 disabled:opacity-45 disabled:cursor-not-allowed'
+                      }`}
+                    >
+                      <span>⛪</span>
+                      <span>كنيسة موجودة ({formatNumber(availableTargetChurches.length)})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMode('new_church')}
+                      className={`p-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                        mode === 'new_church'
+                          ? 'bg-[#002f6c] text-white border-[#002f6c] shadow-sm'
+                          : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                      }`}
+                    >
+                      <span>➕</span>
+                      <span>كنيسة جديدة في الزيارة</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Existing Church Target */}
+                {mode === 'existing' && (
+                  <div className="space-y-3 bg-gray-50 border border-gray-200 rounded-xl p-3.5">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1.5">الكنيسة المستهدفة *</label>
+                      <select
+                        value={targetChurchId}
+                        onChange={e => handleChangeTargetChurch(e.target.value)}
+                        className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-xs sm:text-sm font-bold text-gray-900 outline-none focus:border-[#002f6c]"
+                      >
+                        {availableTargetChurches.map(ch => (
+                          <option key={ch.id} value={ch.id}>
+                            {ch.churchName || 'كنيسة'} — {ch.regionName || 'منطقة غير محددة'}{ch.villageName ? ` (${ch.villageName})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {selectedTargetChurch && (selectedTargetChurch.servantsGroups || []).length > 0 && (
+                      <div>
+                        <label className="block text-xs font-bold text-gray-700 mb-1.5">مجموعة الخدام داخل الكنيسة</label>
+                        <select
+                          value={targetGroupId}
+                          onChange={e => setTargetGroupId(e.target.value)}
+                          className="w-full rounded-xl border border-gray-300 bg-white p-2 text-xs font-medium text-gray-800 outline-none focus:border-[#002f6c]"
+                        >
+                          {(selectedTargetChurch.servantsGroups || []).map((sg, idx) => (
+                            <option key={sg.id} value={sg.id}>
+                              {sg.servantsNames ? `خدام: ${sg.servantsNames}` : `المجموعة ${formatNumber(idx + 1)}`} ({formatNumber((sg.cases || []).length)} حالة)
+                            </option>
+                          ))}
+                          <option value="__new__">➕ إنشاء مجموعة خدام جديدة داخل هذه الكنيسة</option>
+                        </select>
+                      </div>
+                    )}
+
+                    {(targetGroupId === '__new__' || (selectedTargetChurch && (selectedTargetChurch.servantsGroups || []).length === 0)) && (
+                      <div>
+                        <label className="block text-xs font-bold text-gray-700 mb-1">أسماء الخدام للمجموعة الجديدة (اختياري)</label>
+                        <input
+                          type="text"
+                          value={newServantsNames}
+                          onChange={e => setNewServantsNames(e.target.value)}
+                          placeholder="مثال: أ. مينا، أ. مارينا..."
+                          className="w-full rounded-xl border border-gray-300 bg-white p-2 text-xs outline-none focus:border-[#002f6c]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* New Church Target */}
+                {mode === 'new_church' && (
+                  <div className="space-y-3 bg-blue-50/50 border border-blue-200 rounded-xl p-3.5">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1">اسم الكنيسة الجديدة *</label>
+                      <input
+                        type="text"
+                        required
+                        value={newChurchName}
+                        onChange={e => setNewChurchName(e.target.value)}
+                        placeholder="مثلاً: كنيسة السيدة العذراء"
+                        className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-xs sm:text-sm font-bold outline-none focus:border-[#002f6c]"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <SmartAutocompleteInput
+                          label="المنطقة / المركز"
+                          value={newRegionName}
+                          onChange={setNewRegionName}
+                          options={existingRegions}
+                          placeholder="اختر أو اكتب المركز..."
+                        />
+                      </div>
+                      <div>
+                        <SmartAutocompleteInput
+                          label="القرية (اختياري)"
+                          value={newVillageName}
+                          onChange={setNewVillageName}
+                          options={existingVillages}
+                          placeholder="اسم القرية إن وجد..."
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1">أسماء الخدام (اختياري)</label>
+                      <input
+                        type="text"
+                        value={newChurchServants}
+                        onChange={e => setNewChurchServants(e.target.value)}
+                        placeholder="أسماء خدام الكنيسة الجديدة..."
+                        className="w-full rounded-xl border border-gray-300 bg-white p-2 text-xs outline-none focus:border-[#002f6c]"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-4 bg-gray-50 border-t border-gray-100 flex justify-end gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={isSaving}
+                  className="px-4 py-2 text-xs sm:text-sm font-medium text-gray-600 hover:bg-gray-200 rounded-xl transition-colors"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={!canSubmit || isSaving}
+                  className="px-5 py-2 text-xs sm:text-sm font-bold bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white rounded-xl shadow-sm transition-colors flex items-center gap-1.5"
+                >
+                  <ArrowRightLeft size={16} />
+                  <span>{isSaving ? 'جاري النقل...' : `تأكيد نقل (${formatNumber(selectedIds.size)}) حالة`}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      );
+    }
+
+
     // --- ADD REGION / CENTER MODAL ---
     function AddRegionModal({ onSave, onClose, existingRegions = [] }) {
       const [region, setRegion] = useState('');
@@ -2091,8 +2663,24 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     }
 
     // --- SERVANTS GROUP VIEW ---
-    function ServantsGroupView({ group, churchId, onUpdateGroup, onDeleteGroup, serialMap, onEditCase, onDeleteCase, onExecuteCase }) {
+    function ServantsGroupView({
+      group,
+      churchId,
+      onUpdateGroup,
+      onDeleteGroup,
+      serialMap,
+      onEditCase,
+      onDeleteCase,
+      onExecuteCase,
+      onTransferCase = null,
+      isSelectionMode = false,
+      selectedCaseIds = null,
+      onToggleSelectCase = null,
+      onToggleSelectGroup = null
+    }) {
       const [isAddingCase, setIsAddingCase] = useState(false);
+      const groupCases = group.cases || [];
+      const allGroupSelected = isSelectionMode && groupCases.length > 0 && selectedCaseIds && groupCases.every(c => selectedCaseIds.has(c.id));
 
       const handleSaveCase = (newCase) => {
         onUpdateGroup(churchId, { ...group, cases: [...(group.cases || []), newCase] });
@@ -2115,6 +2703,17 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             <table className="w-full text-sm text-right">
               <thead className="bg-[#002f6c] text-white">
                 <tr>
+                  {isSelectionMode && (
+                    <th className="px-2 py-3 text-center w-10">
+                      <input
+                        type="checkbox"
+                        checked={allGroupSelected}
+                        onChange={() => onToggleSelectGroup && onToggleSelectGroup(groupCases.map(c => c.id), !allGroupSelected)}
+                        className="rounded border-white/60 text-indigo-600 focus:ring-0 cursor-pointer"
+                        title="تحديد كل حالات هذه المجموعة"
+                      />
+                    </th>
+                  )}
                   <th className="px-3 py-3 font-medium w-14 text-center"># (كنيسة)</th>
                   <th className="px-4 py-3 font-medium min-w-[140px]">اسم الحالة</th>
                   <th className="px-3 py-3 font-medium text-center w-28">حالة المشروع</th>
@@ -2127,16 +2726,27 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
               </thead>
               <tbody className="divide-y divide-gray-200">
                 {(group.cases || []).length === 0 && (
-                  <tr><td colSpan="8" className="px-4 py-8 text-center text-gray-500">لا توجد حالات مسجلة لهذه المجموعة.</td></tr>
+                  <tr><td colSpan={isSelectionMode ? 9 : 8} className="px-4 py-8 text-center text-gray-500">لا توجد حالات مسجلة لهذه المجموعة.</td></tr>
                 )}
                 {(group.cases || []).map((c) => {
                   const isExec = c.status === 'executed';
                   const hasValDiff = isExec && c.executedProjectValue && c.executedProjectValue !== c.projectValue;
                   const hasInstDiff = isExec && c.executedInstallmentAmount && c.executedInstallmentAmount !== c.installmentAmount;
                   const hasTypeDiff = isExec && c.executedProjectType && c.executedProjectType !== c.projectType;
+                  const isChecked = isSelectionMode && selectedCaseIds && selectedCaseIds.has(c.id);
 
                   return (
-                    <tr key={c.id} className="hover:bg-blue-50/50 transition-colors">
+                    <tr key={c.id} className={isChecked ? "bg-indigo-50/80 transition-colors" : "hover:bg-blue-50/50 transition-colors"}>
+                      {isSelectionMode && (
+                        <td className="px-2 py-3 text-center">
+                          <input
+                            type="checkbox"
+                            checked={!!isChecked}
+                            onChange={() => onToggleSelectCase && onToggleSelectCase(c.id)}
+                            className="rounded border-gray-300 text-indigo-700 focus:ring-indigo-500 cursor-pointer w-4 h-4"
+                          />
+                        </td>
+                      )}
                       <td className="px-3 py-3 text-center font-bold text-gray-500 font-sans">{formatNumber(serialMap[c.id])}</td>
                       <td className="px-4 py-3 font-medium text-gray-900">
                         <div>{c.name}</div>
@@ -2202,6 +2812,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                             </button>
                           )}
                           {!isReadOnly && <button onClick={() => onEditCase(c, churchId, group.id)} className="text-blue-600 hover:text-blue-800 p-1" title="تعديل"><Edit2 size={16}/></button>}
+                          {!isReadOnly && onTransferCase && <button onClick={() => onTransferCase(c)} className="text-indigo-600 hover:text-indigo-800 p-1" title="نقل لكنيسة أخرى"><ArrowRightLeft size={16}/></button>}
                           {!isReadOnly && <button onClick={() => onDeleteCase(c.id, churchId, group.id)} className="text-red-500 hover:text-red-700 p-1" title="حذف"><Trash2 size={16}/></button>}
                         </div>
                       </td>
@@ -2237,6 +2848,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const [filterStatus, setFilterStatus] = useState('all'); // 'all' | 'initial' | 'executed' | 'cancelled'
       const [localLocation, setLocalLocation] = useState((data && data.location) || '');
       const [renamingRegion, setRenamingRegion] = useState(null);
+      const [transferModalIds, setTransferModalIds] = useState(null);
+      const [isSelectionMode, setIsSelectionMode] = useState(false);
+      const [selectedCaseIds, setSelectedCaseIds] = useState(() => new Set());
 
       useEffect(() => {
         setLocalLocation((data && data.location) || '');
@@ -2576,6 +3190,36 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           } : ch)
         }));
         setExecutingCaseInfo(null);
+      };
+
+      const toggleSelectCase = (caseId) => {
+        setSelectedCaseIds(prev => {
+          const next = new Set(prev);
+          if (next.has(caseId)) next.delete(caseId);
+          else next.add(caseId);
+          return next;
+        });
+      };
+
+      const toggleSelectGroup = (ids, shouldSelect) => {
+        setSelectedCaseIds(prev => {
+          const next = new Set(prev);
+          (ids || []).forEach(id => {
+            if (shouldSelect) next.add(id);
+            else next.delete(id);
+          });
+          return next;
+        });
+      };
+
+      const handleConfirmTransfer = (caseIds, targetConfig) => {
+        const res = transferCasesWithinVisit(data, caseIds, targetConfig);
+        if (!res.changed) return false;
+        updateData(() => res.updatedVisit);
+        setSelectedCaseIds(new Set());
+        setIsSelectionMode(false);
+        window.notifySuccess(`تم نقل (${formatNumber(res.movedCount)}) حالة إلى (${res.targetChurchName}) بنجاح!`);
+        return true;
       };
 
       const handleApplyExcelUpdates = (selectedMatches, execDate) => {
@@ -2996,6 +3640,26 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             <h3 className="text-lg font-bold text-gray-800">الكنائس والمناطق ({formatNumber((data.churches||[]).length)})</h3>
             {!isReadOnly && (
               <div className="flex flex-wrap items-center gap-2">
+                {(data.churches || []).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSelectionMode(prev => {
+                        if (prev) setSelectedCaseIds(new Set());
+                        return !prev;
+                      });
+                    }}
+                    className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-sm transition-colors border ${
+                      isSelectionMode
+                        ? 'bg-indigo-700 text-white border-indigo-700 hover:bg-indigo-800'
+                        : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+                    }`}
+                    title="تحديد عدة حالات ونقلها معاً إلى كنيسة أخرى"
+                  >
+                    <ArrowRightLeft size={15} />
+                    <span>{isSelectionMode ? 'إنهاء وضع التحديد' : 'تحديد ونقل'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setAddingRegionModal(true)}
@@ -3015,6 +3679,33 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
               </div>
             )}
           </div>
+
+          {!isReadOnly && isSelectionMode && (
+            <div className="mb-4 bg-indigo-50 border border-indigo-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 shadow-xs animate-fade-in">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-indigo-950">
+                <ArrowRightLeft size={16} className="text-indigo-700" />
+                <span>وضع التحديد للنقل — تم تحديد ({formatNumber(selectedCaseIds.size)}) حالة</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={selectedCaseIds.size === 0}
+                  onClick={() => setTransferModalIds(Array.from(selectedCaseIds))}
+                  className="px-4 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 disabled:opacity-45 text-white text-xs sm:text-sm font-bold shadow-sm transition-colors flex items-center gap-1.5"
+                >
+                  <ArrowRightLeft size={14} />
+                  <span>نقل المحدد ({formatNumber(selectedCaseIds.size)})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSelectedCaseIds(new Set()); setIsSelectionMode(false); }}
+                  className="px-3 py-1.5 rounded-lg bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 text-xs font-bold transition-colors"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </div>
+          )}
 
           {(data.churches || []).length === 0 ? (
             <div className="text-center py-16 bg-white rounded-xl border border-dashed border-gray-300">
@@ -3229,6 +3920,11 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                             onEditCase={handleEditCase} 
                             onDeleteCase={handleDeleteCase}
                             onExecuteCase={(caseObj, chId, grpId) => setExecutingCaseInfo({ caseObj, churchId: chId, groupId: grpId, churchName: churchLoc.churchName })}
+                            onTransferCase={(caseObj) => setTransferModalIds([caseObj.id])}
+                            isSelectionMode={isSelectionMode}
+                            selectedCaseIds={selectedCaseIds}
+                            onToggleSelectCase={toggleSelectCase}
+                            onToggleSelectGroup={toggleSelectGroup}
                           />
                         ))}
                         <div className="flex justify-center">
@@ -3262,13 +3958,29 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             </div>
           )}
 
-          {editingCaseInfo && <CaseModal caseData={editingCaseInfo.caseObj} onSave={handleSaveEditCase} onClose={() => setEditingCaseInfo(null)} />}
+          {editingCaseInfo && (
+            <CaseModal
+              caseData={editingCaseInfo.caseObj}
+              onSave={handleSaveEditCase}
+              onClose={() => setEditingCaseInfo(null)}
+              onRequestTransfer={!isReadOnly ? (c) => { setEditingCaseInfo(null); setTransferModalIds([c.id]); } : null}
+            />
+          )}
           {executingCaseInfo && (
             <ExecutionModal 
               caseData={executingCaseInfo.caseObj} 
               churchName={executingCaseInfo.churchName} 
               onSave={handleSaveExecutionCase} 
               onClose={() => setExecutingCaseInfo(null)} 
+              onRequestTransfer={!isReadOnly ? (c) => { setExecutingCaseInfo(null); setTransferModalIds([c.id]); } : null}
+            />
+          )}
+          {transferModalIds && (
+            <TransferCaseModal
+              visit={data}
+              initialCaseIds={transferModalIds}
+              onConfirmTransfer={handleConfirmTransfer}
+              onClose={() => setTransferModalIds(null)}
             />
           )}
           {editingChurchInfo && (
@@ -3495,6 +4207,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const [servantNameInput, setServantNameInput] = useState('');
       const [addingCaseToChurch, setAddingCaseToChurch] = useState(null);
       const [renamingRegion, setRenamingRegion] = useState(null);
+      const [transferModalIds, setTransferModalIds] = useState(null);
+      const [isSelectionMode, setIsSelectionMode] = useState(false);
+      const [selectedCaseIds, setSelectedCaseIds] = useState(() => new Set());
       const [newCaseForm, setNewCaseForm] = useState({
         name: '',
         nationalId: '',
@@ -3947,6 +4662,49 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         }
       };
 
+      const toggleSelectCase = (caseId) => {
+        setSelectedCaseIds(prev => {
+          const next = new Set(prev);
+          if (next.has(caseId)) next.delete(caseId);
+          else next.add(caseId);
+          return next;
+        });
+      };
+
+      const toggleSelectChurchCases = (church, shouldSelect) => {
+        setSelectedCaseIds(prev => {
+          const next = new Set(prev);
+          (church.servantsGroups || []).forEach(sg => {
+            (sg.cases || []).forEach(c => {
+              if (shouldSelect) next.add(c.id);
+              else next.delete(c.id);
+            });
+          });
+          return next;
+        });
+      };
+
+      const handleConfirmTransfer = async (caseIds, targetConfig) => {
+        if (!onUpdateVisit) return false;
+        const res = transferCasesWithinVisit(visit, caseIds, targetConfig);
+        if (!res.changed) return false;
+        const previewNames = res.movedNames.slice(0, 3).join('، ') + (res.movedNames.length > 3 ? ` و${res.movedNames.length - 3} آخرين` : '');
+        const saveRes = await commitArchiveUpdate(
+          res.updatedVisit,
+          {
+            action: 'نقل حالات بين الكنائس',
+            details: `نقل (${res.movedCount}) حالة (${previewNames}) من (${res.sourceChurches.join('، ')}) إلى (${res.targetChurchName}) في زيارة (${visit.location || visit.date || visit.id}).`
+          },
+          `تم نقل (${formatNumber(res.movedCount)}) حالة إلى (${res.targetChurchName}) بنجاح!`
+        );
+        if (saveRes && saveRes.ok) {
+          setSelectedCaseIds(new Set());
+          setIsSelectionMode(false);
+          return true;
+        }
+        return false;
+      };
+
       const handleApplyExcelUpdates = async (selectedMatches, execDate) => {
         if (!onUpdateVisit) return;
         const updatedChurches = (visit.churches || []).map(ch => ({
@@ -4198,16 +4956,64 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                    <p className="text-xs text-gray-500 mt-0.5">قائمة المراكز والكنائس ومجموعات الخدام المسجلة</p>
                 </div>
                 {!isReadOnly && (
-                   <button
-                     type="button"
-                     onClick={() => setAddingRegionModal(true)}
-                     className="flex items-center gap-1.5 bg-[#002f6c] hover:bg-[#001f4c] text-white px-4 py-2.5 rounded-xl shadow-sm transition-colors font-bold text-xs sm:text-sm"
-                     title="إضافة مركز أو منطقة جديدة لهذه الزيارة"
-                   >
-                     <Plus size={16} /> <span>🏛️ إضافة مركز جديد</span>
-                   </button>
+                   <div className="flex flex-wrap items-center gap-2">
+                     {(visit.churches || []).length > 0 && (
+                       <button
+                         type="button"
+                         onClick={() => {
+                           setIsSelectionMode(prev => {
+                             if (prev) setSelectedCaseIds(new Set());
+                             return !prev;
+                           });
+                         }}
+                         className={`flex items-center gap-1.5 px-4 py-2.5 rounded-xl shadow-sm transition-colors font-bold text-xs sm:text-sm border ${
+                           isSelectionMode
+                             ? 'bg-indigo-700 text-white border-indigo-700 hover:bg-indigo-800'
+                             : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+                         }`}
+                         title="تحديد عدة حالات ونقلها معاً إلى كنيسة أخرى"
+                       >
+                         <ArrowRightLeft size={16} />
+                         <span>{isSelectionMode ? 'إنهاء وضع التحديد' : 'تحديد ونقل'}</span>
+                       </button>
+                     )}
+                     <button
+                       type="button"
+                       onClick={() => setAddingRegionModal(true)}
+                       className="flex items-center gap-1.5 bg-[#002f6c] hover:bg-[#001f4c] text-white px-4 py-2.5 rounded-xl shadow-sm transition-colors font-bold text-xs sm:text-sm"
+                       title="إضافة مركز أو منطقة جديدة لهذه الزيارة"
+                     >
+                       <Plus size={16} /> <span>🏛️ إضافة مركز جديد</span>
+                     </button>
+                   </div>
                 )}
              </div>
+             {!isReadOnly && isSelectionMode && (
+               <div className="mb-4 bg-indigo-50 border border-indigo-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 shadow-xs animate-fade-in">
+                 <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-indigo-950">
+                   <ArrowRightLeft size={16} className="text-indigo-700" />
+                   <span>وضع التحديد للنقل — تم تحديد ({formatNumber(selectedCaseIds.size)}) حالة</span>
+                 </div>
+                 <div className="flex items-center gap-2">
+                   <button
+                     type="button"
+                     disabled={selectedCaseIds.size === 0}
+                     onClick={() => setTransferModalIds(Array.from(selectedCaseIds))}
+                     className="px-4 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 disabled:opacity-45 text-white text-xs sm:text-sm font-bold shadow-sm transition-colors flex items-center gap-1.5"
+                   >
+                     <ArrowRightLeft size={14} />
+                     <span>نقل المحدد ({formatNumber(selectedCaseIds.size)})</span>
+                   </button>
+                   <button
+                     type="button"
+                     onClick={() => { setSelectedCaseIds(new Set()); setIsSelectionMode(false); }}
+                     className="px-3 py-1.5 rounded-lg bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 text-xs font-bold transition-colors"
+                   >
+                     إلغاء
+                   </button>
+                 </div>
+               </div>
+             )}
             <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
                {(visit.churches||[]).length === 0 && (!visit.regionVisitNumbers || Object.keys(visit.regionVisitNumbers).length === 0) ? (
                   <div className="p-8 text-center bg-white rounded-xl">
@@ -4510,6 +5316,21 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                          <table className="w-full text-sm text-right">
                             <thead className="bg-[#002f6c] text-white text-xs uppercase">
                                <tr>
+                                  {isSelectionMode && (() => {
+                                    const chCaseIds = (ch.servantsGroups || []).flatMap(sg => (sg.cases || []).map(c => c.id));
+                                    const allChSelected = chCaseIds.length > 0 && chCaseIds.every(id => selectedCaseIds.has(id));
+                                    return (
+                                      <th className="px-2 py-2.5 text-center w-10">
+                                        <input
+                                          type="checkbox"
+                                          checked={allChSelected}
+                                          onChange={() => toggleSelectChurchCases(ch, !allChSelected)}
+                                          className="rounded border-white/60 text-indigo-600 focus:ring-0 cursor-pointer"
+                                          title="تحديد كل حالات هذه الكنيسة"
+                                        />
+                                      </th>
+                                    );
+                                  })()}
                                   <th className="px-3 py-2.5 text-center w-12">#</th>
                                   <th className="px-3 py-2.5 min-w-[120px]">الخدام</th>
                                   <th className="px-3 py-2.5 min-w-[130px]">اسم الحالة</th>
@@ -4530,8 +5351,20 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                      const hasInstDiff = isExec && c.executedInstallmentAmount && c.executedInstallmentAmount !== c.installmentAmount;
                                      const hasTypeDiff = isExec && c.executedProjectType && c.executedProjectType !== c.projectType;
 
+                                     const isChecked = isSelectionMode && selectedCaseIds.has(c.id);
+
                                      return (
-                                     <tr key={c.id} className={isCancelled ? "bg-rose-50/30 opacity-75 hover:bg-rose-50/50 transition-colors" : "hover:bg-blue-50/50 transition-colors"}>
+                                     <tr key={c.id} className={isChecked ? "bg-indigo-50/80 transition-colors" : (isCancelled ? "bg-rose-50/30 opacity-75 hover:bg-rose-50/50 transition-colors" : "hover:bg-blue-50/50 transition-colors")}>
+                                        {isSelectionMode && (
+                                          <td className="px-2 py-3 text-center">
+                                            <input
+                                              type="checkbox"
+                                              checked={isChecked}
+                                              onChange={() => toggleSelectCase(c.id)}
+                                              className="rounded border-gray-300 text-indigo-700 focus:ring-indigo-500 cursor-pointer w-4 h-4"
+                                            />
+                                          </td>
+                                        )}
                                         <td className="px-3 py-3 text-center font-sans text-gray-500 font-bold">{formatNumber(serialMap[c.id])}</td>
                                         <td className="px-3 py-3 text-gray-600 truncate max-w-[120px]" title={sg.servantsNames}>{sg.servantsNames || '-'}</td>
                                         <td className="px-3 py-3 font-medium text-gray-900">
@@ -4606,6 +5439,14 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                                </button>
                                                <button
                                                  type="button"
+                                                 onClick={() => setTransferModalIds([c.id])}
+                                                 className="p-1 rounded text-indigo-600 hover:bg-indigo-50 transition-colors"
+                                                 title="نقل الحالة لكنيسة أخرى"
+                                               >
+                                                 <ArrowRightLeft size={14} />
+                                               </button>
+                                               <button
+                                                 type="button"
                                                  onClick={() => handleDeleteCase(c.id, c.name, ch.id, sg.id)}
                                                  className="p-1 rounded text-red-500 hover:bg-red-50 transition-colors"
                                                  title={'\u062d\u063f\u0641 \u0627\u0644\u062d\u0627\u0644\u0629'}
@@ -4633,11 +5474,20 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                             const hasInstDiff = isExec && c.executedInstallmentAmount && c.executedInstallmentAmount !== c.installmentAmount;
                             const hasTypeDiff = isExec && c.executedProjectType && c.executedProjectType !== c.projectType;
 
+                            const isChecked = isSelectionMode && selectedCaseIds.has(c.id);
                             return (
-                              <div key={c.id} className={isCancelled ? "bg-rose-50/40 opacity-80 rounded-2xl p-4 border border-rose-200 shadow-sm space-y-3" : "bg-white rounded-2xl p-4 border border-gray-200 shadow-sm space-y-3"}>
+                              <div key={c.id} className={isChecked ? "bg-indigo-50/70 rounded-2xl p-4 border-2 border-indigo-400 shadow-sm space-y-3" : (isCancelled ? "bg-rose-50/40 opacity-80 rounded-2xl p-4 border border-rose-200 shadow-sm space-y-3" : "bg-white rounded-2xl p-4 border border-gray-200 shadow-sm space-y-3")}>
                                 <div className="flex justify-between items-start gap-2">
                                   <div>
                                     <div className="flex items-center gap-1.5">
+                                      {isSelectionMode && (
+                                        <input
+                                          type="checkbox"
+                                          checked={isChecked}
+                                          onChange={() => toggleSelectCase(c.id)}
+                                          className="rounded border-gray-300 text-indigo-700 focus:ring-indigo-500 cursor-pointer w-4 h-4 ml-1"
+                                        />
+                                      )}
                                       <span className="text-[10px] font-bold font-sans bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">#{formatNumber(serialMap[c.id])}</span>
                                       <span className="font-bold text-sm text-gray-900">{c.name}</span>
                                     </div>
@@ -4699,6 +5549,14 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                        title={'\u062a\u0639\u062f\u064a\u0644 \u0627\u0644\u062d\u0627\u0644\u0629'}
                                      >
                                        <Edit2 size={16} />
+                                     </button>
+                                     <button
+                                       type="button"
+                                       onClick={() => setTransferModalIds([c.id])}
+                                       className="p-2 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors"
+                                       title="نقل الحالة لكنيسة أخرى"
+                                     >
+                                       <ArrowRightLeft size={16} />
                                      </button>
                                      <button
                                        type="button"
@@ -4929,6 +5787,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                 churchName={executingCaseInfo.churchName} 
                 onSave={handleSaveExecutionCase} 
                 onClose={() => setExecutingCaseInfo(null)} 
+                onRequestTransfer={!isReadOnly ? (c) => { setExecutingCaseInfo(null); setTransferModalIds([c.id]); } : null}
               />
             )}
             {editingCaseInfo && (
@@ -4936,6 +5795,15 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                 caseData={editingCaseInfo.caseObj} 
                 onSave={handleSaveEditCase} 
                 onClose={() => setEditingCaseInfo(null)} 
+                onRequestTransfer={!isReadOnly ? (c) => { setEditingCaseInfo(null); setTransferModalIds([c.id]); } : null}
+              />
+            )}
+            {transferModalIds && (
+              <TransferCaseModal
+                visit={visit}
+                initialCaseIds={transferModalIds}
+                onConfirmTransfer={handleConfirmTransfer}
+                onClose={() => setTransferModalIds(null)}
               />
             )}
             {editingChurchInfo && (
@@ -5130,6 +5998,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const [executingCaseInfo, setExecutingCaseInfo] = useState(null);
       const [bulkConfirmInfo, setBulkConfirmInfo] = useState(null); // { title, cases: [...] }
       const [showImportModal, setShowImportModal] = useState(false);
+      const [transferModalIds, setTransferModalIds] = useState(null);
 
       const [expandedRegions, setExpandedRegions] = useState({});
       const [expandedChurches, setExpandedChurches] = useState({});
@@ -5334,6 +6203,25 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             window.notifySuccess(`تم بنجاح اعتماد وتأكيد تنفيذ ${casesToExecute.length} حالة!`);
           }
         }
+      };
+
+      const handleConfirmTransfer = async (caseIds, targetConfig) => {
+        if (!currentVisit || !onUpdateVisit) return false;
+        const res = transferCasesWithinVisit(currentVisit, caseIds, targetConfig);
+        if (!res.changed) return false;
+        const previewNames = res.movedNames.slice(0, 3).join('، ') + (res.movedNames.length > 3 ? ` و${res.movedNames.length - 3} آخرين` : '');
+        const saveRes = await onUpdateVisit(res.updatedVisit, {
+          action: 'نقل حالات بين الكنائس',
+          details: `نقل (${res.movedCount}) حالة (${previewNames}) من (${res.sourceChurches.join('، ')}) إلى (${res.targetChurchName}) في زيارة (${currentVisit.location || currentVisit.date || currentVisit.id}).`
+        });
+        if (saveRes && saveRes.ok) {
+          setSelectedCaseIds({});
+          if (!saveRes.offline) {
+            window.notifySuccess(`تم نقل (${formatNumber(res.movedCount)}) حالة إلى (${res.targetChurchName}) بنجاح!`);
+          }
+          return true;
+        }
+        return false;
       };
 
       const handleApplyExcelUpdates = async (selectedMatches, execDate) => {
@@ -5711,15 +6599,25 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                 <span className="text-sm font-bold">تم تحديد {formatNumber(selectedCount)} حالة</span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {!isReadOnly && (
-                  <button 
-                    onClick={triggerApproveSelected} 
-                    className="bg-emerald-500 hover:bg-emerald-600 text-white text-xs sm:text-sm font-black px-4 py-2 rounded-xl shadow transition-all flex items-center gap-1.5"
-                  >
-                    <CheckCircle size={16} />
-                    <span>اعتماد الحالات المحددة للتنفيذ ({formatNumber(selectedCount)})</span>
-                  </button>
+                  <>
+                    <button 
+                      onClick={triggerApproveSelected} 
+                      className="bg-emerald-500 hover:bg-emerald-600 text-white text-xs sm:text-sm font-black px-4 py-2 rounded-xl shadow transition-all flex items-center gap-1.5"
+                    >
+                      <CheckCircle size={16} />
+                      <span>اعتماد الحالات المحددة للتنفيذ ({formatNumber(selectedCount)})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTransferModalIds(Object.keys(selectedCaseIds).filter(id => selectedCaseIds[id]))}
+                      className="bg-indigo-500 hover:bg-indigo-600 text-white text-xs sm:text-sm font-black px-4 py-2 rounded-xl shadow transition-all flex items-center gap-1.5"
+                    >
+                      <ArrowRightLeft size={16} />
+                      <span>نقل المحدد لكنيسة أخرى ({formatNumber(selectedCount)})</span>
+                    </button>
+                  </>
                 )}
                 <button 
                   onClick={() => setSelectedCaseIds({})} 
@@ -5969,6 +6867,14 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                                         <Zap size={13} />
                                                         <span>{isExec ? 'تعديل' : 'اعتماد'}</span>
                                                       </button>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => setTransferModalIds([c.id])}
+                                                        className="p-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors"
+                                                        title="نقل الحالة لكنيسة أخرى"
+                                                      >
+                                                        <ArrowRightLeft size={14} />
+                                                      </button>
                                                     </div>
                                                   )}
                                                 </td>
@@ -6046,17 +6952,28 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                                             )}
 
                                             {!isReadOnly && (
-                                              <button 
-                                                onClick={() => setExecutingCaseInfo({ caseObj: c, churchId: ch.id, groupId: sg.id, churchName: ch.churchName })}
-                                                className={`w-full py-2 px-3 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${
-                                                  isExec 
-                                                    ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200' 
-                                                    : 'bg-[#002f6c] text-white hover:bg-[#001f4c]'
-                                                }`}
-                                              >
-                                                <Zap size={14} />
-                                                <span>{isExec ? 'تعديل تفاصيل التنفيذ' : 'اعتماد وتنفيذ الحالة'}</span>
-                                              </button>
+                                              <div className="flex items-center gap-2">
+                                                <button 
+                                                  onClick={() => setExecutingCaseInfo({ caseObj: c, churchId: ch.id, groupId: sg.id, churchName: ch.churchName })}
+                                                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${
+                                                    isExec 
+                                                      ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200' 
+                                                      : 'bg-[#002f6c] text-white hover:bg-[#001f4c]'
+                                                  }`}
+                                                >
+                                                  <Zap size={14} />
+                                                  <span>{isExec ? 'تعديل تفاصيل التنفيذ' : 'اعتماد وتنفيذ الحالة'}</span>
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setTransferModalIds([c.id])}
+                                                  className="py-2 px-3 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors flex items-center gap-1 text-xs font-bold"
+                                                  title="نقل الحالة لكنيسة أخرى"
+                                                >
+                                                  <ArrowRightLeft size={14} />
+                                                  <span>نقل</span>
+                                                </button>
+                                              </div>
                                             )}
                                           </div>
                                         );
@@ -6084,6 +7001,15 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
               churchName={executingCaseInfo.churchName} 
               onSave={handleSaveExecutionCase} 
               onClose={() => setExecutingCaseInfo(null)} 
+              onRequestTransfer={!isReadOnly ? (c) => { setExecutingCaseInfo(null); setTransferModalIds([c.id]); } : null}
+            />
+          )}
+          {transferModalIds && (
+            <TransferCaseModal
+              visit={currentVisit}
+              initialCaseIds={transferModalIds}
+              onConfirmTransfer={handleConfirmTransfer}
+              onClose={() => setTransferModalIds(null)}
             />
           )}
 
@@ -9598,8 +10524,31 @@ function InstallmentsGeoView({
   triggerBatchPayment,
   setActiveModalCaseInfo,
   setEditingCaseInfo,
-  handleDeleteCase
+  handleDeleteCase,
+  onOpenTransfer = null
 }) {
+  const [selectionVisitId, setSelectionVisitId] = useState(null);
+  const [selectedCaseIds, setSelectedCaseIds] = useState(() => new Set());
+
+  const toggleSelectCase = (caseId) => {
+    setSelectedCaseIds(prev => {
+      const next = new Set(prev);
+      if (next.has(caseId)) next.delete(caseId);
+      else next.add(caseId);
+      return next;
+    });
+  };
+
+  const toggleSelectVisitGroup = (casesList, shouldSelect) => {
+    setSelectedCaseIds(prev => {
+      const next = new Set(prev);
+      (casesList || []).forEach(it => {
+        if (shouldSelect) next.add(it.caseObj.id);
+        else next.delete(it.caseObj.id);
+      });
+      return next;
+    });
+  };
   const handleOpenEditCase = (item) => {
     if (!setEditingCaseInfo || !item || !item.caseObj) return;
     setEditingCaseInfo({
@@ -9621,6 +10570,37 @@ function InstallmentsGeoView({
   };
   return (
     <div className="space-y-3">
+      {selectionVisitId && onOpenTransfer && (
+        <div className="sticky top-20 z-20 bg-indigo-50 border border-indigo-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 shadow-md animate-fade-in">
+          <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-indigo-950">
+            <ArrowRightLeft size={16} className="text-indigo-700" />
+            <span>وضع التحديد للنقل — تم تحديد ({formatNumber(selectedCaseIds.size)}) حالة</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={selectedCaseIds.size === 0}
+              onClick={() => {
+                onOpenTransfer(selectionVisitId, Array.from(selectedCaseIds), () => {
+                  setSelectedCaseIds(new Set());
+                  setSelectionVisitId(null);
+                });
+              }}
+              className="px-4 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 disabled:opacity-45 text-white text-xs sm:text-sm font-bold shadow-sm transition-colors flex items-center gap-1.5"
+            >
+              <ArrowRightLeft size={14} />
+              <span>نقل المحدد ({formatNumber(selectedCaseIds.size)})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setSelectedCaseIds(new Set()); setSelectionVisitId(null); }}
+              className="px-3 py-1.5 rounded-lg bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 text-xs font-bold transition-colors"
+            >
+              إلغاء
+            </button>
+          </div>
+        </div>
+      )}
               
                 <div>
                   {(filteredGeoRegions || geoRegionsData || []).length === 0 ? (
@@ -9808,15 +10788,40 @@ function InstallmentsGeoView({
                                                     )}
                                                   </div>
 
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => triggerBatchPayment(`سداد قسط لنزلة (${vData.visitLocation} - ${vData.visitDate}) بكنيسة ${ch.churchName}`, vData.cases, vData.visitId)}
-                                                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 shadow-sm"
-                                                    title="تسجيل سداد قسط لحالات هذه النزلة فقط"
-                                                  >
-                                                    <CreditCard size={12} />
-                                                    <span>سداد هذه النزلة ({vData.cases.length})</span>
-                                                  </button>
+                                                  <div className="flex items-center gap-1.5">
+                                                    {onOpenTransfer && (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                          if (selectionVisitId === vData.visitId) {
+                                                            setSelectionVisitId(null);
+                                                            setSelectedCaseIds(new Set());
+                                                          } else {
+                                                            setSelectionVisitId(vData.visitId);
+                                                            setSelectedCaseIds(new Set());
+                                                          }
+                                                        }}
+                                                        className={`text-[11px] font-bold px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 border ${
+                                                          selectionVisitId === vData.visitId
+                                                            ? 'bg-indigo-700 text-white border-indigo-700 hover:bg-indigo-800'
+                                                            : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+                                                        }`}
+                                                        title="تحديد عدة حالات من هذه الزيارة ونقلها معاً"
+                                                      >
+                                                        <ArrowRightLeft size={12} />
+                                                        <span>{selectionVisitId === vData.visitId ? 'إنهاء التحديد' : 'تحديد ونقل'}</span>
+                                                      </button>
+                                                    )}
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => triggerBatchPayment(`سداد قسط لنزلة (${vData.visitLocation} - ${vData.visitDate}) بكنيسة ${ch.churchName}`, vData.cases, vData.visitId)}
+                                                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 shadow-sm"
+                                                      title="تسجيل سداد قسط لحالات هذه النزلة فقط"
+                                                    >
+                                                      <CreditCard size={12} />
+                                                      <span>سداد هذه النزلة ({vData.cases.length})</span>
+                                                    </button>
+                                                  </div>
                                                 </div>
 
                                                 {/* Desktop Table View */}
@@ -9824,6 +10829,20 @@ function InstallmentsGeoView({
                                                   <table className="w-full text-right text-xs">
                                                     <thead className="bg-gray-50 text-gray-600 font-bold border-b border-gray-200">
                                                       <tr>
+                                                        {selectionVisitId === vData.visitId && (() => {
+                                                          const allSelected = vData.cases.length > 0 && vData.cases.every(it => selectedCaseIds.has(it.caseObj.id));
+                                                          return (
+                                                            <th className="p-3 w-10 text-center">
+                                                              <input
+                                                                type="checkbox"
+                                                                checked={allSelected}
+                                                                onChange={() => toggleSelectVisitGroup(vData.cases, !allSelected)}
+                                                                className="rounded border-gray-300 text-indigo-700 focus:ring-indigo-500 cursor-pointer"
+                                                                title="تحديد كل حالات هذه الكنيسة"
+                                                              />
+                                                            </th>
+                                                          );
+                                                        })()}
                                                         <th className="p-3 w-12 text-center">م</th>
                                                         <th className="p-3">اسم المستفيد</th>
                                                         <th className="p-3">نوع المشروع المنفذ</th>
@@ -9839,8 +10858,19 @@ function InstallmentsGeoView({
                                                     <tbody className="divide-y divide-gray-100">
                                                       {vData.cases.map((item, cIdx) => {
                                                         const pPct = item.totalAmt > 0 ? Math.min(100, Math.round((item.totalPaid / item.totalAmt) * 100)) : 0;
+                                                        const isChecked = selectionVisitId === vData.visitId && selectedCaseIds.has(item.caseObj.id);
                                                         return (
-                                                          <tr key={item.caseObj.id || cIdx} className="hover:bg-blue-50/30 transition-colors">
+                                                          <tr key={item.caseObj.id || cIdx} className={isChecked ? "bg-indigo-50/70 transition-colors" : "hover:bg-blue-50/30 transition-colors"}>
+                                                            {selectionVisitId === vData.visitId && (
+                                                              <td className="p-3 text-center">
+                                                                <input
+                                                                  type="checkbox"
+                                                                  checked={isChecked}
+                                                                  onChange={() => toggleSelectCase(item.caseObj.id)}
+                                                                  className="rounded border-gray-300 text-indigo-700 focus:ring-indigo-500 cursor-pointer w-4 h-4"
+                                                                />
+                                                              </td>
+                                                            )}
                                                             <td className="p-3 text-center font-sans text-gray-400 font-bold">{cIdx + 1}</td>
                                                             <td className="p-3 font-bold text-gray-900">
                                                               <div>{item.caseObj.caseName}</div>
@@ -9922,6 +10952,16 @@ function InstallmentsGeoView({
                                                                 >
                                                                   <Edit2 size={13} className="text-amber-700" />
                                                                 </button>
+                                                                {onOpenTransfer && (
+                                                                  <button
+                                                                    type="button"
+                                                                    onClick={() => onOpenTransfer(item.visitId, [item.caseObj.id])}
+                                                                    className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold p-1.5 rounded-lg shadow-2xs flex items-center justify-center transition-colors"
+                                                                    title="نقل الحالة لكنيسة أخرى"
+                                                                  >
+                                                                    <ArrowRightLeft size={13} />
+                                                                  </button>
+                                                                )}
                                                               </div>
                                                             </td>
                                                           </tr>
@@ -9935,11 +10975,21 @@ function InstallmentsGeoView({
                                                 <div className="md:hidden divide-y divide-gray-100 p-2.5 space-y-2.5 bg-gray-50/50">
                                                   {vData.cases.map((item, cIdx) => {
                                                     const pPct = item.totalAmt > 0 ? Math.min(100, Math.round((item.totalPaid / item.totalAmt) * 100)) : 0;
+                                                    const isChecked = selectionVisitId === vData.visitId && selectedCaseIds.has(item.caseObj.id);
                                                     return (
-                                                      <div key={item.caseObj.id || cIdx} className="bg-white rounded-xl p-3 border border-gray-200 shadow-xs space-y-2.5">
+                                                      <div key={item.caseObj.id || cIdx} className={isChecked ? "bg-indigo-50/70 rounded-xl p-3 border-2 border-indigo-400 shadow-xs space-y-2.5" : "bg-white rounded-xl p-3 border border-gray-200 shadow-xs space-y-2.5"}>
                                                         <div className="flex justify-between items-start gap-2">
-                                                          <div>
-                                                            <div className="font-bold text-xs sm:text-sm text-gray-900">{item.caseObj.caseName}</div>
+                                                          <div className="flex items-start gap-2">
+                                                            {selectionVisitId === vData.visitId && (
+                                                              <input
+                                                                type="checkbox"
+                                                                checked={isChecked}
+                                                                onChange={() => toggleSelectCase(item.caseObj.id)}
+                                                                className="rounded border-gray-300 text-indigo-700 focus:ring-indigo-500 cursor-pointer w-4 h-4 mt-0.5"
+                                                              />
+                                                            )}
+                                                            <div>
+                                                              <div className="font-bold text-xs sm:text-sm text-gray-900">{item.caseObj.caseName}</div>
                                                             {item.caseObj.nationalId && (
                                                               <div className="text-[10px] text-gray-500 font-sans mt-0.5">رقم قومي: {item.caseObj.nationalId}</div>
                                                             )}
@@ -10005,14 +11055,34 @@ function InstallmentsGeoView({
                                                           </div>
                                                         </div>
 
-                                                        <button
-                                                          type="button"
-                                                          onClick={() => setActiveModalCaseInfo(item)}
-                                                          className="w-full bg-[#002f6c] hover:bg-[#001f4c] text-white text-[11px] font-bold py-2 px-3 rounded-lg shadow-xs flex items-center justify-center gap-1.5 transition-colors"
-                                                        >
-                                                          <span>💵</span>
-                                                          <span>سداد ومتابعة الأقساط</span>
-                                                        </button>
+                                                        <div className="flex items-center gap-1.5">
+                                                          <button
+                                                            type="button"
+                                                            onClick={() => setActiveModalCaseInfo(item)}
+                                                            className="flex-1 bg-[#002f6c] hover:bg-[#001f4c] text-white text-[11px] font-bold py-2 px-3 rounded-lg shadow-xs flex items-center justify-center gap-1.5 transition-colors"
+                                                          >
+                                                            <span>💵</span>
+                                                            <span>سداد ومتابعة الأقساط</span>
+                                                          </button>
+                                                          <button
+                                                            type="button"
+                                                            onClick={() => handleOpenEditCase(item)}
+                                                            className="p-2 rounded-lg bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 transition-colors"
+                                                            title="تعديل بيانات الحالة"
+                                                          >
+                                                            <Edit2 size={14} className="text-amber-700" />
+                                                          </button>
+                                                          {onOpenTransfer && (
+                                                            <button
+                                                              type="button"
+                                                              onClick={() => onOpenTransfer(item.visitId, [item.caseObj.id])}
+                                                              className="p-2 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors"
+                                                              title="نقل الحالة لكنيسة أخرى"
+                                                            >
+                                                              <ArrowRightLeft size={14} />
+                                                            </button>
+                                                          )}
+                                                        </div>
                                                       </div>
                                                     );
                                                   })}
@@ -10058,7 +11128,9 @@ function InstallmentsTableView({
   selectedAnalyticsCategory,
   setSelectedAnalyticsCategory,
   setShowProjectDictModal,
-  setActiveModalCaseInfo
+  setActiveModalCaseInfo,
+  onEditCase = null,
+  onOpenTransfer = null
 }) {
   return (
     <div className="space-y-4">
@@ -10255,14 +11327,36 @@ function InstallmentsTableView({
                                       )}
                                     </td>
                                     <td className="p-3 text-center">
-                                      <button
-                                        type="button"
-                                        onClick={() => setActiveModalCaseInfo(item)}
-                                        className="bg-[#002f6c] hover:bg-[#001f4c] text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow-sm flex items-center justify-center gap-1.5 transition-colors mx-auto"
-                                      >
-                                        <span>💵</span>
-                                        <span>سداد ومتابعة</span>
-                                      </button>
+                                      <div className="flex items-center justify-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => setActiveModalCaseInfo(item)}
+                                          className="bg-[#002f6c] hover:bg-[#001f4c] text-white text-xs font-bold px-2.5 py-1.5 rounded-lg shadow-sm flex items-center justify-center gap-1 transition-colors"
+                                        >
+                                          <span>💵</span>
+                                          <span>سداد ومتابعة</span>
+                                        </button>
+                                        {onEditCase && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onEditCase(item)}
+                                            className="bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold p-1.5 rounded-lg shadow-2xs flex items-center justify-center transition-colors"
+                                            title="تعديل بيانات الحالة ومبلغها وقسطها"
+                                          >
+                                            <Edit2 size={13} className="text-amber-700" />
+                                          </button>
+                                        )}
+                                        {onOpenTransfer && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onOpenTransfer(item.visitId, [item.caseObj.id])}
+                                            className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold p-1.5 rounded-lg shadow-2xs flex items-center justify-center transition-colors"
+                                            title="نقل الحالة لكنيسة أخرى"
+                                          >
+                                            <ArrowRightLeft size={13} />
+                                          </button>
+                                        )}
+                                      </div>
                                     </td>
                                   </tr>
                                 );
@@ -10361,14 +11455,36 @@ function InstallmentsTableView({
                                 </div>
 
                                 {/* Action Button */}
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveModalCaseInfo(item)}
-                                  className="w-full bg-[#002f6c] hover:bg-[#001f4c] text-white text-xs font-bold py-2.5 px-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-colors"
-                                >
-                                  <span>💵</span>
-                                  <span>سداد ومتابعة الأقساط</span>
-                                </button>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveModalCaseInfo(item)}
+                                    className="flex-1 bg-[#002f6c] hover:bg-[#001f4c] text-white text-xs font-bold py-2.5 px-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-colors"
+                                  >
+                                    <span>💵</span>
+                                    <span>سداد ومتابعة الأقساط</span>
+                                  </button>
+                                  {onEditCase && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onEditCase(item)}
+                                      className="p-2.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 transition-colors"
+                                      title="تعديل بيانات الحالة"
+                                    >
+                                      <Edit2 size={15} className="text-amber-700" />
+                                    </button>
+                                  )}
+                                  {onOpenTransfer && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenTransfer(item.visitId, [item.caseObj.id])}
+                                      className="p-2.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors"
+                                      title="نقل الحالة لكنيسة أخرى"
+                                    >
+                                      <ArrowRightLeft size={15} />
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             );
                           })}
@@ -10928,6 +12044,11 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
       // State for editing a case
       const [editingCaseInfo, setEditingCaseInfo] = useState(null);
 
+      // State for transferring one or multiple cases within a visit
+      const [transferModalInfo, setTransferModalInfo] = useState(null);
+      const [isVisitSelectionMode, setIsVisitSelectionMode] = useState(false);
+      const [selectedVisitCaseIds, setSelectedVisitCaseIds] = useState(() => new Set());
+
       // State for editing visit details (name, date, first installment date, etc.)
       const [editingVisitInfo, setEditingVisitInfo] = useState(null);
 
@@ -11075,6 +12196,56 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
             window.notifySuccess('تم تحديث بيانات الحالة بنجاح.');
           }
         }
+      };
+
+      const handleOpenTransfer = (visitId, caseIds, onDone = null) => {
+        if (!visitId || !Array.isArray(caseIds) || caseIds.length === 0) return;
+        setTransferModalInfo({ visitId, caseIds, onDone });
+      };
+
+      const toggleSelectVisitCase = (caseId) => {
+        setSelectedVisitCaseIds(prev => {
+          const next = new Set(prev);
+          if (next.has(caseId)) next.delete(caseId);
+          else next.add(caseId);
+          return next;
+        });
+      };
+
+      const toggleSelectVisitChurch = (casesList, shouldSelect) => {
+        setSelectedVisitCaseIds(prev => {
+          const next = new Set(prev);
+          (casesList || []).forEach(it => {
+            if (shouldSelect) next.add(it.caseObj.id);
+            else next.delete(it.caseObj.id);
+          });
+          return next;
+        });
+      };
+
+      const handleConfirmTransfer = async (caseIds, targetConfig) => {
+        if (!transferModalInfo) return false;
+        const targetVisit = activeVisits.find(v => v.id === transferModalInfo.visitId);
+        if (!targetVisit) return false;
+        const res = transferCasesWithinVisit(targetVisit, caseIds, targetConfig);
+        if (!res.changed) return false;
+        const previewNames = res.movedNames.slice(0, 3).join('، ') + (res.movedNames.length > 3 ? ` و${res.movedNames.length - 3} آخرين` : '');
+        const saveRes = await onUpdateVisit(res.updatedVisit, {
+          action: 'نقل حالات بين الكنائس',
+          details: `نقل (${res.movedCount}) حالة (${previewNames}) من (${res.sourceChurches.join('، ')}) إلى (${res.targetChurchName}) في زيارة (${targetVisit.location || targetVisit.date || targetVisit.id}).`
+        });
+        if (saveRes && saveRes.ok) {
+          if (typeof transferModalInfo.onDone === 'function') {
+            transferModalInfo.onDone();
+          }
+          setSelectedVisitCaseIds(new Set());
+          setIsVisitSelectionMode(false);
+          if (!saveRes.offline) {
+            window.notifySuccess(`تم نقل (${formatNumber(res.movedCount)}) حالة إلى (${res.targetChurchName}) بنجاح!`);
+          }
+          return true;
+        }
+        return false;
       };
 
       // Open edit visit modal (supports scope: 'all', 'region', 'church', 'custom_churches', 'custom_regions')
@@ -11682,7 +12853,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                   <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                     <button
                       type="button"
-                      onClick={() => { setSelectedVisitIdForDetails(null); setFilterSearch(''); setFilterStatus('all'); }}
+                      onClick={() => { setSelectedVisitIdForDetails(null); setFilterSearch(''); setFilterStatus('all'); setIsVisitSelectionMode(false); setSelectedVisitCaseIds(new Set()); }}
                       className="inline-flex items-center gap-1.5 text-xs font-bold text-[#002f6c] bg-blue-50 hover:bg-blue-100 px-3.5 py-2 rounded-xl transition-colors border border-blue-200 shadow-sm"
                     >
                       <ChevronRight size={16} />
@@ -11693,6 +12864,24 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                       <span className="bg-emerald-50 text-emerald-700 font-bold px-3 py-1 rounded-full border border-emerald-200">
                         {formatNumber(selectedVisitData.count)} مشروع منفذ بالزيارة
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsVisitSelectionMode(prev => {
+                            if (prev) setSelectedVisitCaseIds(new Set());
+                            return !prev;
+                          });
+                        }}
+                        className={`text-xs font-bold px-3.5 py-1.5 rounded-xl shadow-sm flex items-center gap-1.5 transition-all border ${
+                          isVisitSelectionMode
+                            ? 'bg-indigo-700 text-white border-indigo-700 hover:bg-indigo-800'
+                            : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+                        }`}
+                        title="تحديد عدة حالات من هذه الزيارة ونقلها معاً"
+                      >
+                        <ArrowRightLeft size={14} />
+                        <span>{isVisitSelectionMode ? 'إنهاء وضع التحديد' : 'تحديد ونقل'}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => triggerBatchPayment(`سداد قسط للنزلة كلها (${v.location || 'زيارة'} - ${v.date})`, selectedVisitData.cases, v.id)}
@@ -11844,6 +13033,33 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                     </div>
                   </div>
                 </div>
+
+                {isVisitSelectionMode && (
+                  <div className="sticky top-20 z-20 bg-indigo-50 border border-indigo-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 shadow-md animate-fade-in">
+                    <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-indigo-950">
+                      <ArrowRightLeft size={16} className="text-indigo-700" />
+                      <span>وضع التحديد للنقل — تم تحديد ({formatNumber(selectedVisitCaseIds.size)}) حالة</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={selectedVisitCaseIds.size === 0}
+                        onClick={() => handleOpenTransfer(v.id, Array.from(selectedVisitCaseIds))}
+                        className="px-4 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 disabled:opacity-45 text-white text-xs sm:text-sm font-bold shadow-sm transition-colors flex items-center gap-1.5"
+                      >
+                        <ArrowRightLeft size={14} />
+                        <span>نقل المحدد ({formatNumber(selectedVisitCaseIds.size)})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setSelectedVisitCaseIds(new Set()); setIsVisitSelectionMode(false); }}
+                        className="px-3 py-1.5 rounded-lg bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 text-xs font-bold transition-colors"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Hierarchical Breakdown: Regions -> Churches -> Cases (Partitioned like Archive) */}
                 {Object.keys(groupedByRegion).length === 0 ? (
@@ -12082,6 +13298,20 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                                             <table className="w-full text-right text-xs">
                                               <thead className="bg-[#002f6c] text-white">
                                                 <tr>
+                                                  {isVisitSelectionMode && (() => {
+                                                    const allChSelected = casesList.length > 0 && casesList.every(it => selectedVisitCaseIds.has(it.caseObj.id));
+                                                    return (
+                                                      <th className="p-3 w-10 text-center">
+                                                        <input
+                                                          type="checkbox"
+                                                          checked={allChSelected}
+                                                          onChange={() => toggleSelectVisitChurch(casesList, !allChSelected)}
+                                                          className="rounded border-white/60 text-indigo-600 focus:ring-0 cursor-pointer"
+                                                          title="تحديد كل حالات هذه الكنيسة"
+                                                        />
+                                                      </th>
+                                                    );
+                                                  })()}
                                                   <th className="p-3">#</th>
                                                   <th className="p-3">الخدام</th>
                                                   <th className="p-3">اسم المستفيد</th>
@@ -12095,8 +13325,20 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                                                 </tr>
                                               </thead>
                                               <tbody className="divide-y divide-gray-100 bg-white">
-                                                {casesList.map(item => (
-                                                  <tr key={item.caseObj.id || item.serial} className="hover:bg-blue-50/50 transition-colors">
+                                                {casesList.map(item => {
+                                                  const isChecked = isVisitSelectionMode && selectedVisitCaseIds.has(item.caseObj.id);
+                                                  return (
+                                                  <tr key={item.caseObj.id || item.serial} className={isChecked ? "bg-indigo-50/70 transition-colors" : "hover:bg-blue-50/50 transition-colors"}>
+                                                    {isVisitSelectionMode && (
+                                                      <td className="p-3 text-center">
+                                                        <input
+                                                          type="checkbox"
+                                                          checked={isChecked}
+                                                          onChange={() => toggleSelectVisitCase(item.caseObj.id)}
+                                                          className="rounded border-gray-300 text-indigo-700 focus:ring-indigo-500 cursor-pointer w-4 h-4"
+                                                        />
+                                                      </td>
+                                                    )}
                                                     <td className="p-3 font-sans font-bold text-gray-400">{item.serial}</td>
                                                     <td className="p-3 text-gray-600 max-w-[130px] truncate" title={item.servantsNames}>
                                                       {item.servantsNames || '—'}
@@ -12165,28 +13407,58 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                                                       )}
                                                     </td>
                                                     <td className="p-3 text-center">
-                                                      <button
-                                                        type="button"
-                                                        onClick={() => setActiveModalCaseInfo(item)}
-                                                        className="bg-[#002f6c] hover:bg-[#001f4c] text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow-sm flex items-center justify-center gap-1.5 transition-colors mx-auto"
-                                                      >
-                                                        <span>💵</span>
-                                                        <span>سداد ومتابعة</span>
-                                                      </button>
+                                                      <div className="flex items-center justify-center gap-1">
+                                                        <button
+                                                          type="button"
+                                                          onClick={() => setActiveModalCaseInfo(item)}
+                                                          className="bg-[#002f6c] hover:bg-[#001f4c] text-white text-xs font-bold px-2.5 py-1.5 rounded-lg shadow-sm flex items-center justify-center gap-1 transition-colors"
+                                                        >
+                                                          <span>💵</span>
+                                                          <span>سداد ومتابعة</span>
+                                                        </button>
+                                                        <button
+                                                          type="button"
+                                                          onClick={() => handleOpenEditCase(item)}
+                                                          className="bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold p-1.5 rounded-lg shadow-2xs flex items-center justify-center transition-colors"
+                                                          title="تعديل بيانات الحالة ومبلغها وقسطها"
+                                                        >
+                                                          <Edit2 size={13} className="text-amber-700" />
+                                                        </button>
+                                                        <button
+                                                          type="button"
+                                                          onClick={() => handleOpenTransfer(item.visitId, [item.caseObj.id])}
+                                                          className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold p-1.5 rounded-lg shadow-2xs flex items-center justify-center transition-colors"
+                                                          title="نقل الحالة لكنيسة أخرى"
+                                                        >
+                                                          <ArrowRightLeft size={13} />
+                                                        </button>
+                                                      </div>
                                                     </td>
                                                   </tr>
-                                                ))}
+                                                  );
+                                                })}
                                               </tbody>
                                             </table>
                                           </div>
 
                                           {/* Mobile Touch Cards View (Shown only on mobile < 768px) */}
                                           <div className="md:hidden divide-y divide-gray-100 p-3 space-y-3 bg-gray-50/60">
-                                            {casesList.map(item => (
-                                              <div key={item.caseObj.id || item.serial} className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm space-y-3">
+                                            {casesList.map(item => {
+                                              const isChecked = isVisitSelectionMode && selectedVisitCaseIds.has(item.caseObj.id);
+                                              return (
+                                              <div key={item.caseObj.id || item.serial} className={isChecked ? "bg-indigo-50/70 rounded-2xl p-4 border-2 border-indigo-400 shadow-sm space-y-3" : "bg-white rounded-2xl p-4 border border-gray-200 shadow-sm space-y-3"}>
                                                 <div className="flex justify-between items-start gap-2">
-                                                  <div>
-                                                    <div className="font-bold text-sm text-gray-900">{item.caseObj.caseName}</div>
+                                                  <div className="flex items-start gap-2">
+                                                    {isVisitSelectionMode && (
+                                                      <input
+                                                        type="checkbox"
+                                                        checked={isChecked}
+                                                        onChange={() => toggleSelectVisitCase(item.caseObj.id)}
+                                                        className="rounded border-gray-300 text-indigo-700 focus:ring-indigo-500 cursor-pointer w-4 h-4 mt-0.5"
+                                                      />
+                                                    )}
+                                                    <div>
+                                                      <div className="font-bold text-sm text-gray-900">{item.caseObj.caseName}</div>
                                                     {item.caseObj.nationalId && (
                                                       <div className="text-[11px] text-gray-500 font-sans mt-0.5">رقم قومي: {item.caseObj.nationalId}</div>
                                                     )}
@@ -12259,16 +13531,35 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                                                 </div>
 
                                                 {/* Action Button */}
-                                                <button
-                                                  type="button"
-                                                  onClick={() => setActiveModalCaseInfo(item)}
-                                                  className="w-full bg-[#002f6c] hover:bg-[#001f4c] text-white text-xs font-bold py-2.5 px-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-colors"
-                                                >
-                                                  <span>💵</span>
-                                                  <span>سداد ومتابعة الأقساط</span>
-                                                </button>
+                                                <div className="flex items-center gap-1.5">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setActiveModalCaseInfo(item)}
+                                                    className="flex-1 bg-[#002f6c] hover:bg-[#001f4c] text-white text-xs font-bold py-2.5 px-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-colors"
+                                                  >
+                                                    <span>💵</span>
+                                                    <span>سداد ومتابعة الأقساط</span>
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleOpenEditCase(item)}
+                                                    className="p-2.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 transition-colors"
+                                                    title="تعديل بيانات الحالة"
+                                                  >
+                                                    <Edit2 size={15} className="text-amber-700" />
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleOpenTransfer(item.visitId, [item.caseObj.id])}
+                                                    className="p-2.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors"
+                                                    title="نقل الحالة لكنيسة أخرى"
+                                                  >
+                                                    <ArrowRightLeft size={15} />
+                                                  </button>
+                                                </div>
                                               </div>
-                                            ))}
+                                              );
+                                            })}
                                           </div>
                                         </div>
                                       );
@@ -12565,6 +13856,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                   setActiveModalCaseInfo={setActiveModalCaseInfo}
                   setEditingCaseInfo={setEditingCaseInfo}
                   handleDeleteCase={handleDeleteCase}
+                  onOpenTransfer={handleOpenTransfer}
                 />
               )}
 
@@ -12590,6 +13882,8 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                   setSelectedAnalyticsCategory={setSelectedAnalyticsCategory}
                   setShowProjectDictModal={setShowProjectDictModal}
                   setActiveModalCaseInfo={setActiveModalCaseInfo}
+                  onEditCase={handleOpenEditCase}
+                  onOpenTransfer={handleOpenTransfer}
                 />
               )}
             </div>
@@ -13193,26 +14487,56 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                   </div>
 
                   {/* Sticky Bottom Actions Bar (ALWAYS VISIBLE ON ALL SCREENS) */}
-                  <div className="p-3 sm:p-4 bg-gray-50 border-t border-gray-200 flex justify-end gap-2 shrink-0">
+                  <div className="p-3 sm:p-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => setEditingCaseInfo(null)}
-                      className="px-4 py-2.5 rounded-xl text-gray-600 bg-gray-100 hover:bg-gray-200 font-bold transition-colors text-xs"
+                      onClick={() => {
+                        const vId = editingCaseInfo.visitId;
+                        const cId = editingCaseInfo.caseObj?.id;
+                        setEditingCaseInfo(null);
+                        handleOpenTransfer(vId, [cId]);
+                      }}
+                      className="px-3.5 py-2.5 rounded-xl text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 font-bold transition-colors text-xs flex items-center gap-1.5"
+                      title="نقل الحالة إلى كنيسة أخرى في نفس الزيارة"
                     >
-                      إلغاء
+                      <ArrowRightLeft size={14} />
+                      <span>نقل لكنيسة</span>
                     </button>
-                    <button
-                      type="submit"
-                      className="px-6 py-2.5 rounded-xl text-white bg-[#002f6c] hover:bg-[#001f4c] font-bold shadow-md transition-all flex items-center gap-1.5 text-xs"
-                    >
-                      <span>💾</span>
-                      <span>حفظ التعديلات</span>
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingCaseInfo(null)}
+                        className="px-4 py-2.5 rounded-xl text-gray-600 bg-gray-100 hover:bg-gray-200 font-bold transition-colors text-xs"
+                      >
+                        إلغاء
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-6 py-2.5 rounded-xl text-white bg-[#002f6c] hover:bg-[#001f4c] font-bold shadow-md transition-all flex items-center gap-1.5 text-xs"
+                      >
+                        <span>💾</span>
+                        <span>حفظ التعديلات</span>
+                      </button>
+                    </div>
                   </div>
                 </form>
               </div>
             </div>
           )}
+
+          {/* Transfer Case(s) Modal */}
+          {transferModalInfo && (() => {
+            const tVisit = activeVisits.find(vis => vis.id === transferModalInfo.visitId);
+            if (!tVisit) return null;
+            return (
+              <TransferCaseModal
+                visit={tVisit}
+                initialCaseIds={transferModalInfo.caseIds}
+                onConfirmTransfer={handleConfirmTransfer}
+                onClose={() => setTransferModalInfo(null)}
+              />
+            );
+          })()}
 
           {/* Project Dictionary Modal (قاموس وضبط المشاريع وإضافة مشروع جديد) */}
           {showProjectDictModal && (
@@ -19369,7 +20693,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796710900532";
+      const CLIENT_BUILD_ID = "1796799807266";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
