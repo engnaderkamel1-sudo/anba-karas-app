@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796801370102" />
+  <meta name="app-build-id" content="1796802014578" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -1284,6 +1284,32 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       .replace(/>/g, '&gt;')
       .split('"').join('&quot;');
 
+    const buildExportDocTitle = (visitData, options = {}, churchesData = []) => {
+      const { scope = 'full', targetRegion = '', targetChurchObj = null } = options;
+      let placeName = '';
+      if (scope === 'region' && targetRegion) {
+        placeName = targetRegion.trim();
+      } else if (scope === 'church' && targetChurchObj) {
+        placeName = targetChurchObj.churchName || 'كنيسة';
+        if (targetChurchObj.regionName && !placeName.includes(targetChurchObj.regionName)) {
+          placeName += ` (${targetChurchObj.regionName})`;
+        }
+      } else {
+        const exportedRegions = Array.from(new Set(
+          (churchesData || [])
+            .map(e => (e.church?.regionName || '').trim())
+            .filter(r => r && r !== 'منطقة غير محددة')
+        ));
+        if (exportedRegions.length > 1) {
+          placeName = exportedRegions.join(' و');
+        } else {
+          placeName = (visitData?.location || '').trim() || exportedRegions[0] || 'الزيارة';
+        }
+      }
+      const dateStr = (visitData?.date || '').trim();
+      return `كشف ${placeName}${dateStr ? ` - ${dateStr}` : ''}`;
+    };
+
     // --- PDF / PRINT EXPORT FUNCTION ---
     const handleExportPdfPrint = (visitData, options = {}) => {
       const { scope = 'full', targetRegion = '', targetChurchObj = null, template = 'servants' } = options;
@@ -1291,9 +1317,10 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
 
       if (churchesData.length === 0) {
         alert('لا توجد بيانات للتصدير والطباعة.');
-        return;
+        return { ok: false };
       }
 
+      const docTitle = buildExportDocTitle(visitData, options, churchesData);
       const isServantsCompact = template === 'servants';
       const scopeLabel = scope === 'region'
         ? `منطقة / مركز: ${targetRegion}`
@@ -1412,7 +1439,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="UTF-8" />
-<title>كشف ${escapeHtmlForPrint(visitData.location || 'الزيارة')}</title>
+<title>${escapeHtmlForPrint(docTitle)}</title>
 <style>
   @page { size: ${pageCssSize}; margin: 11mm; }
   * { box-sizing: border-box; }
@@ -1547,7 +1574,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
   .c-num { font-weight: 600; direction: ltr; unicode-bidi: embed; }
   .c-notes { font-size: 10.5px; color: #475569; }
   .grand-summary {
-    margin-top: 14px;
+    margin-bottom: 14px;
     background: #fef3c7;
     border: 2px solid #d97706;
     border-radius: 8px;
@@ -1582,8 +1609,8 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
 
   <div class="doc-header">
     <div class="doc-title-row">
-      <div class="doc-brand">✝️ خدمة الأنبا كاراس — متابعة المشاريع</div>
-      <div class="doc-subtitle">${isServantsCompact ? 'كشف تنفيذ مختصر للخدام' : 'كشف الزيارة الشامل'}</div>
+      <div class="doc-brand">✝️ خدمة الأنبا كاراس لمتابعة المشاريع</div>
+      <div style="font-size:13px;font-weight:700;color:#002f6c;">${escapeHtmlForPrint(docTitle)}</div>
     </div>
     <div class="doc-meta">
       <span><strong>الزيارة:</strong> ${escapeHtmlForPrint(visitData.location || 'بدون اسم')}</span>
@@ -1593,47 +1620,27 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     </div>
   </div>
 
-  ${bodySectionsHtml}
-
   <div class="grand-summary">
     <span>الإجمالي العام (${escapeHtmlForPrint(formatNumber(grandTotals.projects))} مشروع${grandTotals.cancelled > 0 ? ` + ${escapeHtmlForPrint(formatNumber(grandTotals.cancelled))} ملغي` : ''})</span>
     <span>إجمالي قيمة المشاريع: ${escapeHtmlForPrint(formatNumber(grandTotals.approvedValue))} ج.م</span>
     <span>إجمالي الأقساط الشهرية: ${escapeHtmlForPrint(formatNumber(grandTotals.approvedInstallments))} ج.م</span>
     ${!isServantsCompact ? `<span>المنفذ الفعلي: ${escapeHtmlForPrint(formatNumber(grandTotals.executedValue))} ج.م (قسط: ${escapeHtmlForPrint(formatNumber(grandTotals.executedInstallments))} ج.م)</span>` : ''}
   </div>
+
+  ${bodySectionsHtml}
+  ${'<scr' + 'ipt>'}window.addEventListener('load',function(){setTimeout(function(){try{window.print();}catch(e){}},250);});${'</scr' + 'ipt>'}
 </body>
 </html>`;
 
-      const win = window.open('', '_blank', 'width=960,height=720');
+      const blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
+      const blobUrl = URL.createObjectURL(blob);
+      setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }, 300000);
+
+      const win = window.open(blobUrl, '_blank', 'noopener,noreferrer');
       if (win) {
-        win.document.open();
-        win.document.write(htmlDoc);
-        win.document.close();
-        win.focus();
-        setTimeout(() => { try { win.print(); } catch (e) {} }, 350);
-      } else {
-        // Fallback if popup is blocked: hidden iframe print
-        const iframe = document.createElement('iframe');
-        iframe.style.position = 'fixed';
-        iframe.style.right = '0';
-        iframe.style.bottom = '0';
-        iframe.style.width = '0';
-        iframe.style.height = '0';
-        iframe.style.border = '0';
-        document.body.appendChild(iframe);
-        const doc = iframe.contentWindow.document;
-        doc.open();
-        doc.write(htmlDoc);
-        doc.close();
-        setTimeout(() => {
-          try {
-            iframe.contentWindow.focus();
-            iframe.contentWindow.print();
-          } finally {
-            setTimeout(() => { try { document.body.removeChild(iframe); } catch (e) {} }, 1500);
-          }
-        }, 350);
+        return { ok: true, blobUrl };
       }
+      return { ok: false, blocked: true, blobUrl };
     };
 
     // --- EXCEL EXPORT FUNCTION ---
@@ -1651,9 +1658,12 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           return;
         }
 
+        const docTitle = buildExportDocTitle(visitData, options, churchesData);
+        const safeFileBase = docTitle.replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '_');
+
         if (template === 'servants') {
           const aoa = [];
-          aoa.push([`خدمة الأنبا كاراس — كشف تنفيذ مختصر للخدام`, `الزيارة: ${visitData.location || 'بدون اسم'}`, `التاريخ: ${visitData.date || ''}`, '', '', '']);
+          aoa.push([`خدمة الأنبا كاراس — ${docTitle}`, `الزيارة: ${visitData.location || 'بدون اسم'}`, `التاريخ: ${visitData.date || ''}`, '', '', '']);
           aoa.push(['', '', '', '', '', '']);
 
           const rowMeta = []; // track style type per row index
@@ -1724,12 +1734,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           ws['!views'] = [{ RTL: true }];
           const wb = XLSX.utils.book_new();
           XLSX.utils.book_append_sheet(wb, ws, 'كشف الخدام');
-          const locationSafe = visitData.location ? visitData.location.replace(/\s+/g, '_') : 'بدون_اسم';
-          let filename = `كشف_خدام_${locationSafe}`;
-          if (scope === 'region' && targetRegion) filename += `_منطقة_${targetRegion.replace(/\s+/g, '_')}`;
-          else if (scope === 'church' && targetChurchObj) filename += `_كنيسة_${targetChurchObj.churchName.replace(/\s+/g, '_')}`;
-          filename += `_${visitData.date}.xlsx`;
-          XLSX.writeFile(wb, filename, { cellStyles: true });
+          XLSX.writeFile(wb, `${safeFileBase}.xlsx`, { cellStyles: true });
           return;
         }
 
@@ -1914,16 +1919,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'الزيارة');
 
-        const locationSafe = visitData.location ? visitData.location.replace(/\s+/g, '_') : 'بدون_اسم';
-        let filename = `زيارة_${locationSafe}`;
-        if (scope === 'region' && targetRegion) {
-            filename += `_منطقة_${targetRegion.replace(/\s+/g, '_')}`;
-        } else if (scope === 'church' && targetChurchObj) {
-            filename += `_كنيسة_${targetChurchObj.churchName.replace(/\s+/g, '_')}_${targetChurchObj.regionName.replace(/\s+/g, '_')}`;
-        }
-        filename += `_${visitData.date}.xlsx`;
-
-        XLSX.writeFile(wb, filename, { cellStyles: true });
+        XLSX.writeFile(wb, `${safeFileBase}.xlsx`, { cellStyles: true });
     };
 
     // --- EXECUTION MODAL ---
@@ -4002,7 +3998,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                   </button>
                 )}
                 <button onClick={() => onExport && onExport(data)} className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 bg-white border border-[#d4af37] text-[#8a7222] hover:bg-[#fff9e6] px-4 py-2 rounded-md font-medium transition-colors text-sm">
-                  <Download size={18} /> تصدير
+                  <Download size={18} /> تصدير الزيارة
                 </button>
                 {!isReadOnly && (
                   <button onClick={() => { try { localStorage.removeItem('active_visit_draft'); } catch(e) {} onEndVisit && onEndVisit(); }} className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 bg-[#002f6c] text-white hover:bg-[#001f4c] px-4 py-2 rounded-md font-medium shadow-md transition-colors text-sm">
@@ -5420,7 +5416,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                      </button>
                   )}
                   <button onClick={() => onExport(visit)} className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[#d4af37] text-white hover:bg-[#c49b27] px-5 py-2 rounded-md shadow transition-colors font-medium text-sm">
-                     <Download size={18} /> تصدير الإكسيل
+                     <Download size={18} /> تصدير الزيارة
                   </button>
                </div>
             </div>
@@ -7003,8 +6999,8 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
               >
                 <Download size={20} className="text-amber-700 shrink-0" />
                 <div className="flex flex-col text-right">
-                  <span className="text-xs sm:text-sm font-bold">تحميل كشف للميدان (Excel)</span>
-                  <span className="text-[10px] text-amber-700 font-medium">طباعة أو إرسال لمسؤول القرية</span>
+                  <span className="text-xs sm:text-sm font-bold">تصدير الزيارة</span>
+                  <span className="text-[10px] text-amber-700 font-medium">إكسيل أو PDF للطباعة والإرسال للخدام</span>
                 </div>
               </button>
 
@@ -16210,6 +16206,7 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
       const [selectedRegion, setSelectedRegion] = useState('');
       const [selectedChurchId, setSelectedChurchId] = useState('');
       const [includeCancelled, setIncludeCancelled] = useState(false);
+      const [blockedPrintUrl, setBlockedPrintUrl] = useState(null);
 
       const uniqueRegions = [...new Set((visit?.churches || []).map(ch => ch.regionName).filter(Boolean))];
       // Store unique church objects to show name + region (and village if any)
@@ -16236,11 +16233,16 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
              includeCancelled
          };
          if (format === 'pdf') {
-             handleExportPdfPrint(visit, opts);
+             const res = handleExportPdfPrint(visit, opts);
+             if (res && res.blocked && res.blobUrl) {
+                 setBlockedPrintUrl(res.blobUrl);
+                 return;
+             }
+             if (res && res.ok) onClose();
          } else {
              handleExportExcel(visit, opts);
+             onClose();
          }
-         onClose();
       };
 
       return (
@@ -16315,13 +16317,28 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
                     </label>
                  </div>
 
-                 <label className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors mb-5 ${includeCancelled ? 'border-rose-300 bg-rose-50/50' : 'border-gray-200 hover:bg-gray-50'}`}>
+                 <label className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors mb-4 ${includeCancelled ? 'border-rose-300 bg-rose-50/50' : 'border-gray-200 hover:bg-gray-50'}`}>
                     <input type="checkbox" checked={includeCancelled} onChange={(e) => setIncludeCancelled(e.target.checked)} className="w-4 h-4 rounded text-[#002f6c]" />
                     <div className="flex flex-col">
                        <span className="font-medium text-sm text-gray-800">تضمين الحالات الملغاة في الشيت</span>
                        <span className="text-[11px] text-gray-500">افتراضياً يتم تصدير المشاريع السارية والمنفذة فقط</span>
                     </div>
                  </label>
+
+                 {blockedPrintUrl && (
+                    <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-2">
+                       <div className="font-bold">المتصفح منع فتح التبويب الجديد تلقائياً. اضغط على الرابط التالي لفتح صفحة الطباعة والحفظ:</div>
+                       <a
+                         href={blockedPrintUrl}
+                         target="_blank"
+                         rel="noopener noreferrer"
+                         onClick={onClose}
+                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#002f6c] text-white font-bold hover:bg-[#001f4c]"
+                       >
+                         <Printer size={14} /> <span>فتح الكشف للطباعة وحفظ PDF</span>
+                       </a>
+                    </div>
+                 )}
 
                  <div className="flex flex-wrap gap-2 justify-end pt-3 border-t border-gray-100">
                     <button onClick={onClose} className="px-4 py-2 text-xs sm:text-sm text-gray-600 hover:bg-gray-100 rounded-lg font-medium transition-colors">إلغاء</button>
@@ -16337,7 +16354,7 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
                       disabled={(scope === 'region' && !selectedRegion) || (scope === 'church' && !selectedChurchId)}
                       className="px-4 py-2 bg-[#002f6c] text-white hover:bg-[#001f4c] rounded-lg text-xs sm:text-sm font-bold shadow transition-colors disabled:opacity-50 flex items-center gap-1.5"
                     >
-                       <Printer size={16} /> <span>طباعة / حفظ ملف محمول</span>
+                       <Printer size={16} /> <span>تصدير PDF / طباعة</span>
                     </button>
                  </div>
               </div>
@@ -21769,7 +21786,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796801370102";
+      const CLIENT_BUILD_ID = "1796802014578";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
