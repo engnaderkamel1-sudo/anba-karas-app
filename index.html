@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796802014578" />
+  <meta name="app-build-id" content="1796803346002" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -28,6 +28,9 @@
   
   <!-- SheetJS -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
+
+  <!-- html2pdf.js for direct 1-click PDF download with exact Arabic filename -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" crossorigin></script>
 
   <!-- Firebase Compat -->
   <script src="https://www.gstatic.com/firebasejs/10.8.1/firebase-app-compat.js"></script>
@@ -1310,17 +1313,17 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       return `كشف ${placeName}${dateStr ? ` - ${dateStr}` : ''}`;
     };
 
-    // --- PDF / PRINT EXPORT FUNCTION ---
-    const handleExportPdfPrint = (visitData, options = {}) => {
+    // --- SHARED REPORT HTML BUILDER (USED BY BOTH DIRECT PDF DOWNLOAD & PRINT PREVIEW) ---
+    const buildPrintableReportParts = (visitData, options = {}) => {
       const { scope = 'full', targetRegion = '', targetChurchObj = null, template = 'servants' } = options;
       const { churchesData, grandTotals } = collectVisitExportData(visitData, options);
 
       if (churchesData.length === 0) {
-        alert('لا توجد بيانات للتصدير والطباعة.');
-        return { ok: false };
+        return null;
       }
 
       const docTitle = buildExportDocTitle(visitData, options, churchesData);
+      const safeFileName = docTitle.replace(/[\\/:*?"<>|]/g, '_');
       const isServantsCompact = template === 'servants';
       const scopeLabel = scope === 'region'
         ? `منطقة / مركز: ${targetRegion}`
@@ -1435,58 +1438,24 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         .join('');
 
       const pageCssSize = isServantsCompact ? 'A4 portrait' : 'A4 landscape';
-      const htmlDoc = `<!DOCTYPE html>
-<html lang="ar" dir="rtl">
-<head>
-<meta charset="UTF-8" />
-<title>${escapeHtmlForPrint(docTitle)}</title>
-<style>
+      const stylesCss = `
   @page { size: ${pageCssSize}; margin: 11mm; }
-  * { box-sizing: border-box; }
-  body {
-    font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+  .pdf-export-root, .pdf-export-root * { box-sizing: border-box; letter-spacing: normal !important; }
+  .pdf-export-root {
+    font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
     color: #0f172a;
-    margin: 0;
-    padding: 14px;
     background: #ffffff;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
     direction: rtl;
+    text-align: right;
   }
-  .no-print {
-    position: sticky;
-    top: 0;
-    z-index: 100;
-    background: #002f6c;
-    color: #fff;
-    padding: 10px 14px;
-    border-radius: 10px;
-    margin-bottom: 14px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-  }
-  .no-print button {
-    border: none;
-    border-radius: 8px;
-    padding: 8px 16px;
-    font-weight: 700;
-    font-size: 13px;
-    cursor: pointer;
-    font-family: inherit;
-  }
-  .btn-print { background: #d4af37; color: #002f6c; }
-  .btn-close { background: rgba(255,255,255,0.15); color: #fff; }
-  .doc-header {
+  .pdf-export-root .doc-header {
     border: 2px solid #002f6c;
     border-radius: 10px;
     padding: 12px 16px;
-    margin-bottom: 14px;
+    margin-bottom: 12px;
     background: #f8fafc;
   }
-  .doc-title-row {
+  .pdf-export-root .doc-title-row {
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -1496,84 +1465,15 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     padding-bottom: 8px;
     margin-bottom: 8px;
   }
-  .doc-brand { font-size: 16px; font-weight: 800; color: #002f6c; }
-  .doc-subtitle { font-size: 12px; font-weight: 700; color: #1e40af; background: #dbeafe; padding: 3px 10px; border-radius: 999px; }
-  .doc-meta {
+  .pdf-export-root .doc-brand { font-size: 16px; font-weight: 800; color: #002f6c; }
+  .pdf-export-root .doc-meta {
     display: flex;
     flex-wrap: wrap;
     gap: 16px;
     font-size: 12px;
     color: #334155;
   }
-  .church-section {
-    margin-bottom: 14px;
-    border: 1px solid #cbd5e1;
-    border-radius: 8px;
-    overflow: hidden;
-  }
-  .church-header {
-    background: #002f6c;
-    color: #fff;
-    padding: 8px 12px;
-    font-size: 13px;
-    font-weight: 700;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .church-stats { font-size: 11px; color: #fde68a; font-weight: 600; }
-  .group-block { border-top: 1px solid #e2e8f0; }
-  .group-header {
-    background: #eff6ff;
-    color: #1e3a8a;
-    padding: 6px 12px;
-    font-size: 12px;
-    border-bottom: 1px solid #dbeafe;
-  }
-  .badge {
-    display: inline-block;
-    background: #fff;
-    border: 1px solid #bfdbfe;
-    color: #1e40af;
-    border-radius: 999px;
-    padding: 1px 8px;
-    font-size: 10px;
-    font-weight: 700;
-    margin-right: 6px;
-  }
-  .data-table {
-    width: 100%;
-    border-collapse: collapse;
-    table-layout: fixed;
-    font-size: 11.5px;
-  }
-  .full-table { font-size: 9.5px; }
-  .data-table thead { display: table-header-group; }
-  .data-table tr { break-inside: avoid; page-break-inside: avoid; }
-  .data-table th {
-    background: #f1f5f9;
-    color: #0f172a;
-    font-weight: 700;
-    padding: 6px 5px;
-    border: 1px solid #cbd5e1;
-    text-align: center;
-  }
-  .data-table td {
-    padding: 5px 6px;
-    border: 1px solid #cbd5e1;
-    vertical-align: middle;
-    word-wrap: break-word;
-    overflow-wrap: break-word;
-  }
-  .data-table tbody tr:nth-child(even) { background: #f8fafc; }
-  .c-center { text-align: center; }
-  .c-right { text-align: right; }
-  .c-bold { font-weight: 700; color: #0f172a; }
-  .c-num { font-weight: 600; direction: ltr; unicode-bidi: embed; }
-  .c-notes { font-size: 10.5px; color: #475569; }
-  .grand-summary {
+  .pdf-export-root .grand-summary {
     margin-bottom: 14px;
     background: #fef3c7;
     border: 2px solid #d97706;
@@ -1589,24 +1489,81 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     break-inside: avoid;
     page-break-inside: avoid;
   }
-  @media print {
-    body { padding: 0; }
-    .no-print { display: none !important; }
+  .pdf-export-root .church-section {
+    margin-bottom: 14px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    overflow: hidden;
   }
-</style>
-</head>
-<body>
-  <div class="no-print">
-    <div>
-      <strong>معاينة الطباعة والحفظ كملف محمول</strong>
-      <div style="font-size:11px;opacity:0.85;">من نافذة الطباعة اختر الطابعة أو اختر حفظ كملف PDF</div>
-    </div>
-    <div style="display:flex;gap:8px;">
-      <button class="btn-print" onclick="window.print()">🖨️ طباعة / حفظ PDF</button>
-      <button class="btn-close" onclick="window.close()">إغلاق</button>
-    </div>
-  </div>
+  .pdf-export-root .church-header {
+    background: #002f6c;
+    color: #fff;
+    padding: 8px 12px;
+    font-size: 13px;
+    font-weight: 700;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .pdf-export-root .church-stats { font-size: 11px; color: #fde68a; font-weight: 600; }
+  .pdf-export-root .group-block { border-top: 1px solid #e2e8f0; }
+  .pdf-export-root .group-header {
+    background: #eff6ff;
+    color: #1e3a8a;
+    padding: 6px 12px;
+    font-size: 12px;
+    border-bottom: 1px solid #dbeafe;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .pdf-export-root .badge {
+    display: inline-block;
+    background: #fff;
+    border: 1px solid #bfdbfe;
+    color: #1e40af;
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 10px;
+    font-weight: 700;
+    margin-right: 6px;
+  }
+  .pdf-export-root .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 11.5px;
+  }
+  .pdf-export-root .full-table { font-size: 9.5px; }
+  .pdf-export-root .data-table thead { display: table-header-group; }
+  .pdf-export-root .data-table tr { break-inside: avoid; page-break-inside: avoid; }
+  .pdf-export-root .data-table th {
+    background: #f1f5f9;
+    color: #0f172a;
+    font-weight: 700;
+    padding: 6px 5px;
+    border: 1px solid #cbd5e1;
+    text-align: center;
+  }
+  .pdf-export-root .data-table td {
+    padding: 5px 6px;
+    border: 1px solid #cbd5e1;
+    vertical-align: middle;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+  }
+  .pdf-export-root .data-table tbody tr:nth-child(even) { background: #f8fafc; }
+  .pdf-export-root .c-center { text-align: center; }
+  .pdf-export-root .c-right { text-align: right; }
+  .pdf-export-root .c-bold { font-weight: 700; color: #0f172a; }
+  .pdf-export-root .c-num { font-weight: 600; direction: ltr; unicode-bidi: embed; }
+  .pdf-export-root .c-notes { font-size: 10.5px; color: #475569; }
+`;
 
+      const contentHtml = `
   <div class="doc-header">
     <div class="doc-title-row">
       <div class="doc-brand">✝️ خدمة الأنبا كاراس لمتابعة المشاريع</div>
@@ -1628,6 +1585,100 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
   </div>
 
   ${bodySectionsHtml}
+`;
+
+      return { docTitle, safeFileName, isServantsCompact, stylesCss, contentHtml };
+    };
+
+    // --- DIRECT 1-CLICK PDF DOWNLOAD (EXACT AUTOMATIC ARABIC FILENAME) ---
+    const handleExportPdfDownload = async (visitData, options = {}) => {
+      const parts = buildPrintableReportParts(visitData, options);
+      if (!parts) {
+        alert('لا توجد بيانات للتصدير.');
+        return { ok: false };
+      }
+      if (typeof html2pdf === 'undefined') {
+        return handleExportPdfPrint(visitData, options);
+      }
+
+      const container = document.createElement('div');
+      container.className = 'pdf-export-root';
+      container.setAttribute('dir', 'rtl');
+      container.style.cssText = `position:fixed;left:-99999px;top:0;width:${parts.isServantsCompact ? '760px' : '1080px'};background:#ffffff;padding:14px;z-index:-1;`;
+      container.innerHTML = `<style>${parts.stylesCss}</style>${parts.contentHtml}`;
+      document.body.appendChild(container);
+
+      try {
+        await html2pdf()
+          .set({
+            margin: [8, 8, 8, 8],
+            filename: `${parts.safeFileName}.pdf`,
+            image: { type: 'jpeg', quality: 0.96 },
+            html2canvas: { scale: 2, useCORS: true, logging: false },
+            jsPDF: { unit: 'mm', format: 'a4', orientation: parts.isServantsCompact ? 'portrait' : 'landscape' },
+            pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
+          })
+          .from(container)
+          .save();
+        if (window.notifySuccess) {
+          window.notifySuccess(`تم تنزيل الملف (${parts.safeFileName}.pdf) بنجاح!`);
+        }
+        return { ok: true, filename: `${parts.safeFileName}.pdf` };
+      } catch (err) {
+        console.error('Direct PDF generation error:', err);
+        return handleExportPdfPrint(visitData, options);
+      } finally {
+        try { document.body.removeChild(container); } catch (e) {}
+      }
+    };
+
+    // --- PDF / PRINT PREVIEW IN ISOLATED TAB ---
+    const handleExportPdfPrint = (visitData, options = {}) => {
+      const parts = buildPrintableReportParts(visitData, options);
+      if (!parts) {
+        alert('لا توجد بيانات للتصدير والطباعة.');
+        return { ok: false };
+      }
+
+      const htmlDoc = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<title>${escapeHtmlForPrint(parts.docTitle)}</title>
+<style>
+  body { margin: 0; padding: 14px; background: #fff; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; direction: rtl; }
+  .no-print {
+    position: sticky; top: 0; z-index: 100; background: #002f6c; color: #fff;
+    padding: 10px 14px; border-radius: 10px; margin-bottom: 14px;
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  }
+  .no-print button { border: none; border-radius: 8px; padding: 8px 14px; font-weight: 700; font-size: 12.5px; cursor: pointer; font-family: inherit; }
+  .btn-print { background: #d4af37; color: #002f6c; }
+  .btn-copy { background: #ffffff; color: #002f6c; }
+  .btn-close { background: rgba(255,255,255,0.15); color: #fff; }
+  ${parts.stylesCss}
+  @media print {
+    body { padding: 0; }
+    .no-print { display: none !important; }
+  }
+</style>
+</head>
+<body>
+  <div class="no-print">
+    <div>
+      <strong>${escapeHtmlForPrint(parts.docTitle)}</strong>
+      <div style="font-size:11px;opacity:0.85;">يمكنك الطباعة مباشرة أو نسخ الاسم الجاهز للحفظ</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="btn-copy" id="copy-title-btn" onclick="navigator.clipboard && navigator.clipboard.writeText(${JSON.stringify(parts.safeFileName)}).then(function(){var b=document.getElementById('copy-title-btn');if(b){b.textContent='✓ تم نسخ الاسم';setTimeout(function(){b.textContent='📋 نسخ اسم الملف';},1800);}})">📋 نسخ اسم الملف</button>
+      <button class="btn-print" onclick="window.print()">🖨️ طباعة</button>
+      <button class="btn-close" onclick="window.close()">إغلاق</button>
+    </div>
+  </div>
+  <div class="pdf-export-root" dir="rtl">
+    ${parts.contentHtml}
+  </div>
   ${'<scr' + 'ipt>'}window.addEventListener('load',function(){setTimeout(function(){try{window.print();}catch(e){}},250);});${'</scr' + 'ipt>'}
 </body>
 </html>`;
@@ -16207,6 +16258,7 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
       const [selectedChurchId, setSelectedChurchId] = useState('');
       const [includeCancelled, setIncludeCancelled] = useState(false);
       const [blockedPrintUrl, setBlockedPrintUrl] = useState(null);
+      const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
       const uniqueRegions = [...new Set((visit?.churches || []).map(ch => ch.regionName).filter(Boolean))];
       // Store unique church objects to show name + region (and village if any)
@@ -16222,7 +16274,7 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
          if (scope === 'church' && !selectedChurchId && churchOptions.length > 0) setSelectedChurchId(churchOptions[0].id);
       }, [scope]);
 
-      const handleExport = (format = 'excel') => {
+      const handleExport = async (format = 'excel') => {
          const churchData = churchOptions.find(c => c.id === selectedChurchId);
          const opts = {
              scope,
@@ -16232,7 +16284,19 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
              targetChurchObj: churchData,
              includeCancelled
          };
-         if (format === 'pdf') {
+         if (format === 'pdf_download') {
+             setIsDownloadingPdf(true);
+             try {
+                 const res = await handleExportPdfDownload(visit, opts);
+                 if (res && res.blocked && res.blobUrl) {
+                     setBlockedPrintUrl(res.blobUrl);
+                     return;
+                 }
+                 if (res && res.ok) onClose();
+             } finally {
+                 setIsDownloadingPdf(false);
+             }
+         } else if (format === 'pdf_print') {
              const res = handleExportPdfPrint(visit, opts);
              if (res && res.blocked && res.blobUrl) {
                  setBlockedPrintUrl(res.blobUrl);
@@ -16341,20 +16405,29 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
                  )}
 
                  <div className="flex flex-wrap gap-2 justify-end pt-3 border-t border-gray-100">
-                    <button onClick={onClose} className="px-4 py-2 text-xs sm:text-sm text-gray-600 hover:bg-gray-100 rounded-lg font-medium transition-colors">إلغاء</button>
+                    <button onClick={onClose} disabled={isDownloadingPdf} className="px-3.5 py-2 text-xs sm:text-sm text-gray-600 hover:bg-gray-100 rounded-lg font-medium transition-colors">إلغاء</button>
                     <button
                       onClick={() => handleExport('excel')}
-                      disabled={(scope === 'region' && !selectedRegion) || (scope === 'church' && !selectedChurchId)}
-                      className="px-4 py-2 bg-emerald-700 text-white hover:bg-emerald-800 rounded-lg text-xs sm:text-sm font-bold shadow transition-colors disabled:opacity-50 flex items-center gap-1.5"
+                      disabled={isDownloadingPdf || (scope === 'region' && !selectedRegion) || (scope === 'church' && !selectedChurchId)}
+                      className="px-3.5 py-2 bg-emerald-700 text-white hover:bg-emerald-800 rounded-lg text-xs sm:text-sm font-bold shadow transition-colors disabled:opacity-50 flex items-center gap-1.5"
                     >
-                       <Download size={16} /> <span>تصدير إكسيل</span>
+                       <Download size={15} /> <span>تصدير إكسيل</span>
                     </button>
                     <button
-                      onClick={() => handleExport('pdf')}
-                      disabled={(scope === 'region' && !selectedRegion) || (scope === 'church' && !selectedChurchId)}
-                      className="px-4 py-2 bg-[#002f6c] text-white hover:bg-[#001f4c] rounded-lg text-xs sm:text-sm font-bold shadow transition-colors disabled:opacity-50 flex items-center gap-1.5"
+                      onClick={() => handleExport('pdf_print')}
+                      disabled={isDownloadingPdf || (scope === 'region' && !selectedRegion) || (scope === 'church' && !selectedChurchId)}
+                      className="px-3.5 py-2 bg-slate-700 text-white hover:bg-slate-800 rounded-lg text-xs sm:text-sm font-bold shadow transition-colors disabled:opacity-50 flex items-center gap-1.5"
+                      title="فتح صفحة معاينة والطباعة على ورق"
                     >
-                       <Printer size={16} /> <span>تصدير PDF / طباعة</span>
+                       <Printer size={15} /> <span>طباعة</span>
+                    </button>
+                    <button
+                      onClick={() => handleExport('pdf_download')}
+                      disabled={isDownloadingPdf || (scope === 'region' && !selectedRegion) || (scope === 'church' && !selectedChurchId)}
+                      className="px-4 py-2 bg-[#002f6c] text-white hover:bg-[#001f4c] rounded-lg text-xs sm:text-sm font-bold shadow transition-colors disabled:opacity-50 flex items-center gap-1.5"
+                      title="تنزيل ملف PDF مباشرة بالاسم التلقائي"
+                    >
+                       <Download size={15} /> <span>{isDownloadingPdf ? 'جاري التجهيز...' : 'تنزيل PDF مباشر'}</span>
                     </button>
                  </div>
               </div>
@@ -19710,7 +19783,10 @@ function App() {
         return () => clearTimeout(timer);
       }, []);
 
-      const [activeTab, setActiveTab] = useState('execution'); // 'execution' | 'archive' | 'entry' | 'archiveDetails'
+      const [activeTab, setActiveTab] = useState('analytics'); // Default: Analytics & Reports Dashboard
+      useEffect(() => {
+        if (!window.__currentActiveTab) window.__currentActiveTab = 'analytics';
+      }, []);
       const [showExportModal, setShowExportModal] = useState(false);
       const [exportVisitData, setExportVisitData] = useState(null);
       
@@ -21786,7 +21862,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796802014578";
+      const CLIENT_BUILD_ID = "1796803346002";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
