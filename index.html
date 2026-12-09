@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796803346002" />
+  <meta name="app-build-id" content="1796803680114" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -15520,15 +15520,23 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
                 }
               }
 
+              const rawRegion = (ch.regionName || ch.region || '').trim();
+              const resolvedRegion = rawRegion
+                ? (typeof normalizeRegionName === 'function' ? normalizeRegionName(rawRegion) : rawRegion)
+                : '';
+              const resolvedChurch = (ch.churchName || ch.name || ch.villageName || ch.village || '').trim();
+              const resolvedVillage = (ch.villageName || ch.village || '').trim();
+              const resolvedServants = (sg.servantsNames || sg.leader || '').trim();
+
               list.push({
                 caseObj: c,
                 visitId: v.id,
                 visitDate: v.date,
                 visitLocation: v.location,
-                regionName: ch.region || '',
-                churchName: ch.name || '',
-                villageName: ch.village || '',
-                groupLeader: sg.leader || '',
+                regionName: resolvedRegion,
+                churchName: resolvedChurch,
+                villageName: resolvedVillage,
+                groupLeader: resolvedServants,
                 totalAmt,
                 totalPaid,
                 monthlyAmt,
@@ -15551,11 +15559,11 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
 
   // Unique regions and churches
   const uniqueRegions = useMemo(() => {
-    return Array.from(new Set(allExecutedCases.map(c => c.regionName).filter(Boolean))).sort();
+    return Array.from(new Set(allExecutedCases.map(c => c.regionName).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ar'));
   }, [allExecutedCases]);
 
   const uniqueChurches = useMemo(() => {
-    return Array.from(new Set(allExecutedCases.filter(c => !filterRegion || c.regionName === filterRegion).map(c => c.churchName).filter(Boolean))).sort();
+    return Array.from(new Set(allExecutedCases.filter(c => !filterRegion || c.regionName === filterRegion).map(c => c.churchName).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ar'));
   }, [allExecutedCases, filterRegion]);
 
   // Apply filters
@@ -15565,7 +15573,8 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
       if (filterChurch && item.churchName !== filterChurch) return false;
       if (searchTerm.trim()) {
         const norm = normalizeArabicText(searchTerm);
-        const nameMatch = normalizeArabicText(item.caseObj.caseName || '').includes(norm);
+        const caseDisplayName = item.caseObj.caseName || item.caseObj.name || item.caseObj.beneficiaryName || '';
+        const nameMatch = normalizeArabicText(caseDisplayName).includes(norm);
         const typeMatch = normalizeArabicText(item.caseObj.executedProjectType || item.caseObj.projectType || '').includes(norm);
         const churchMatch = normalizeArabicText(item.churchName || '').includes(norm);
         const regMatch = normalizeArabicText(item.regionName || '').includes(norm);
@@ -16197,7 +16206,7 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
                       <tr key={item.caseObj.id || idx} className="hover:bg-amber-50/40">
                         <td className="py-2.5 px-3 text-gray-500 font-sans">{idx + 1}</td>
                         <td className="py-2.5 px-3 font-bold text-gray-900">
-                          {item.caseObj.caseName}
+                          {item.caseObj.caseName || item.caseObj.name || item.caseObj.beneficiaryName}
                         </td>
                         <td className="py-2.5 px-3 text-gray-600">
                           {item.caseObj.executedProjectType || item.caseObj.projectType}
@@ -21862,7 +21871,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796803346002";
+      const CLIENT_BUILD_ID = "1796803680114";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
