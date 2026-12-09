@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796819546557" />
+  <meta name="app-build-id" content="1796820269247" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -280,7 +280,6 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       if (!caseObj || !newFirstDate) {
         return { ...caseObj, firstInstallmentDate: newFirstDate || caseObj?.firstInstallmentDate };
       }
-      const hasFirstDate = !!(caseObj.firstInstallmentDate);
       let oldEffectiveStart = caseObj.firstInstallmentDate || '';
       if (!oldEffectiveStart) {
         const fallbackBase = caseObj.executionDate || visitDate || '';
@@ -288,7 +287,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           oldEffectiveStart = shiftDateStrByMonths(fallbackBase, 1);
         }
       }
-      if (!oldEffectiveStart || !Array.isArray(caseObj.payments) || caseObj.payments.length === 0) {
+      const hasPayments = Array.isArray(caseObj.payments) && caseObj.payments.length > 0;
+      const hasTiers = Array.isArray(caseObj.installmentTiers) && caseObj.installmentTiers.length > 0;
+      if (!oldEffectiveStart || (!hasPayments && !hasTiers)) {
         return { ...caseObj, firstInstallmentDate: newFirstDate };
       }
       const oldParts = extractYearMonthParts(oldEffectiveStart);
@@ -300,18 +301,31 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         return { ...caseObj, firstInstallmentDate: newFirstDate };
       }
 
-      const shiftedPayments = caseObj.payments.map(p => {
-        if (!p || !p.paidDate) return p;
-        return {
-          ...p,
-          paidDate: shiftDateStrByMonths(p.paidDate, deltaMonths)
-        };
-      });
+      const shiftedPayments = hasPayments
+        ? caseObj.payments.map(p => {
+            if (!p || !p.paidDate) return p;
+            return {
+              ...p,
+              paidDate: shiftDateStrByMonths(p.paidDate, deltaMonths)
+            };
+          })
+        : caseObj.payments;
+
+      const shiftedTiers = hasTiers
+        ? caseObj.installmentTiers.map(t => {
+            if (!t || !t.fromMonth || t.fromMonth === '0000-01') return t;
+            return {
+              ...t,
+              fromMonth: shiftDateStrByMonths(t.fromMonth, deltaMonths)
+            };
+          })
+        : caseObj.installmentTiers;
 
       return {
         ...caseObj,
         firstInstallmentDate: newFirstDate,
-        payments: shiftedPayments
+        payments: shiftedPayments,
+        ...(hasTiers ? { installmentTiers: shiftedTiers } : {})
       };
     };
 
@@ -675,18 +689,191 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       return 'تعديل بيانات الزيارة';
     };
 
+    const _parseCaseNumeric = (val) => {
+      if (typeof parseArabicNumeric === 'function') return parseArabicNumeric(val) || 0;
+      return parseFloat(val) || 0;
+    };
+
+    const normalizeInstallmentTiers = (rawTiers) => {
+      if (!Array.isArray(rawTiers) || rawTiers.length === 0) return [];
+      const map = new Map();
+      rawTiers.forEach(item => {
+        if (!item) return;
+        const amt = _parseCaseNumeric(item.amount);
+        if (!amt || amt <= 0) return;
+        const rawMonth = String(item.fromMonth || '').trim();
+        let monthKey = '0000-01';
+        if (rawMonth && rawMonth !== '0000-01') {
+          const p = extractYearMonthParts(rawMonth);
+          monthKey = `${p.year}-${p.month}`;
+        }
+        map.set(monthKey, amt);
+      });
+      const sorted = Array.from(map.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([fromMonth, amount]) => ({ fromMonth, amount }));
+      const deduped = [];
+      sorted.forEach(tier => {
+        if (deduped.length === 0 || deduped[deduped.length - 1].amount !== tier.amount) {
+          deduped.push(tier);
+        }
+      });
+      return deduped;
+    };
+
+    const getCaseEffectiveStartInfo = (c, visitDate = '') => {
+      const hasFirstDate = !!(c?.firstInstallmentDate);
+      const startRefStr = c?.firstInstallmentDate || c?.executionDate || visitDate || '';
+      let startMonthKey = '';
+      if (startRefStr) {
+        const firstDueRaw = hasFirstDate ? startRefStr : shiftDateStrByMonths(startRefStr, 1);
+        const dp = extractYearMonthParts(firstDueRaw);
+        startMonthKey = `${dp.year}-${dp.month}`;
+      }
+      return { hasFirstDate, startRefStr, startMonthKey };
+    };
+
+    const getExpectedInstallmentForMonth = (c, monthKey, fallbackMonthly = 0) => {
+      const baseDefault = fallbackMonthly > 0
+        ? fallbackMonthly
+        : (_parseCaseNumeric(c?.executedInstallmentAmount || c?.installmentAmount) || 0);
+      const tiers = normalizeInstallmentTiers(c?.installmentTiers);
+      if (tiers.length === 0) return baseDefault;
+      const p = extractYearMonthParts(monthKey);
+      const targetKey = `${p.year}-${p.month}`;
+      let activeAmt = tiers[0].amount;
+      for (let i = 0; i < tiers.length; i++) {
+        if (tiers[i].fromMonth <= targetKey) {
+          activeAmt = tiers[i].amount;
+        } else {
+          break;
+        }
+      }
+      return activeAmt;
+    };
+
+    const applyInstallmentTierChange = (caseObj, { previousAmount, newAmount, effectiveFromMonth, visitDate = '', applyToAllMonths = false }) => {
+      const newAmt = _parseCaseNumeric(newAmount);
+      const prevAmt = _parseCaseNumeric(previousAmount);
+      if (applyToAllMonths || !effectiveFromMonth) {
+        return {
+          installmentAmount: newAmt,
+          executedInstallmentAmount: newAmt,
+          installmentTiers: []
+        };
+      }
+
+      const effParts = extractYearMonthParts(effectiveFromMonth);
+      const effMonthKey = `${effParts.year}-${effParts.month}`;
+      const { startMonthKey } = getCaseEffectiveStartInfo(caseObj, visitDate);
+      const anchorStartKey = startMonthKey || '0000-01';
+
+      // If chosen effective month is at or before the first installment month and no earlier tier exists
+      const existingTiers = normalizeInstallmentTiers(caseObj?.installmentTiers);
+      let nextTiers = [...existingTiers];
+
+      if (nextTiers.length === 0) {
+        if (prevAmt > 0 && prevAmt !== newAmt && (anchorStartKey === '0000-01' || effMonthKey > anchorStartKey)) {
+          nextTiers = [
+            { fromMonth: anchorStartKey, amount: prevAmt },
+            { fromMonth: effMonthKey, amount: newAmt }
+          ];
+        } else {
+          nextTiers = [];
+        }
+      } else {
+        const hasEarlier = nextTiers.some(t => t.fromMonth < effMonthKey);
+        if (!hasEarlier && prevAmt > 0 && prevAmt !== newAmt && (anchorStartKey === '0000-01' || effMonthKey > anchorStartKey)) {
+          nextTiers.push({ fromMonth: anchorStartKey, amount: prevAmt });
+        }
+        nextTiers = nextTiers.filter(t => t.fromMonth !== effMonthKey);
+        nextTiers.push({ fromMonth: effMonthKey, amount: newAmt });
+        nextTiers = normalizeInstallmentTiers(nextTiers);
+        if (nextTiers.length <= 1) {
+          nextTiers = [];
+        }
+      }
+
+      const latestMonthly = nextTiers.length > 0 ? nextTiers[nextTiers.length - 1].amount : newAmt;
+      return {
+        installmentAmount: latestMonthly,
+        executedInstallmentAmount: latestMonthly,
+        installmentTiers: nextTiers
+      };
+    };
+
+    const buildCaseExpectedSchedule = (c, visitDate = '') => {
+      const totalAmt = _parseCaseNumeric(c?.executedProjectValue || c?.projectValue);
+      const monthlyAmt = _parseCaseNumeric(c?.executedInstallmentAmount || c?.installmentAmount);
+      const tiers = normalizeInstallmentTiers(c?.installmentTiers);
+      const effectiveBaseMonthly = monthlyAmt > 0 ? monthlyAmt : (tiers.length > 0 ? tiers[tiers.length - 1].amount : 0);
+      const { hasFirstDate, startRefStr, startMonthKey } = getCaseEffectiveStartInfo(c, visitDate);
+
+      if (totalAmt <= 0 || effectiveBaseMonthly <= 0) {
+        return {
+          rows: [],
+          totalMonths: 0,
+          hasScheduleAnchor: !!startRefStr,
+          hasFirstDate,
+          startRefStr,
+          startMonthKey,
+          tiers,
+          currentMonthly: effectiveBaseMonthly
+        };
+      }
+
+      const fallbackStart = startRefStr || new Date().toISOString().split('T')[0];
+      const rows = [];
+      let accumulated = 0;
+
+      for (let i = 1; i <= 360 && accumulated < totalAmt; i++) {
+        const offsetMonths = hasFirstDate ? (i - 1) : i;
+        const rawDueStr = shiftDateStrByMonths(fallbackStart, offsetMonths);
+        const dp = extractYearMonthParts(rawDueStr);
+        const dayMatch = String(rawDueStr || '').match(/^\d{4}[-/]\d{1,2}[-/](\d{1,2})/);
+        const dayPart = dayMatch ? dayMatch[1].padStart(2, '0') : '01';
+        const dueDateStr = `${dp.year}-${dp.month}-${dayPart}`;
+        const dueMonthKey = `${dp.year}-${dp.month}`;
+
+        const rate = getExpectedInstallmentForMonth(c, dueMonthKey, effectiveBaseMonthly);
+        if (!rate || rate <= 0) break;
+
+        const remainingNeeded = Math.round((totalAmt - accumulated) * 100) / 100;
+        const expectedAmt = Math.min(rate, remainingNeeded);
+
+        rows.push({
+          monthNum: i,
+          dueDateStr,
+          dueMonthKey,
+          amount: expectedAmt,
+          rateBeforeCap: rate,
+          isCustomTier: tiers.length > 1
+        });
+        accumulated = Math.round((accumulated + expectedAmt) * 100) / 100;
+      }
+
+      return {
+        rows,
+        totalMonths: rows.length,
+        hasScheduleAnchor: !!startRefStr,
+        hasFirstDate,
+        startRefStr,
+        startMonthKey,
+        tiers,
+        currentMonthly: effectiveBaseMonthly
+      };
+    };
+
     /**
      * Unified financial & arrears calculation for an executed case.
      * Shared across InstallmentsPage and AnalyticsPage to ensure 100% identical totals.
      */
     const computeExecutedCaseFinancials = (c, visitDate = '') => {
-      const parseNum = (val) => {
-        if (typeof parseArabicNumeric === 'function') return parseArabicNumeric(val) || 0;
-        return parseFloat(val) || 0;
-      };
+      const parseNum = _parseCaseNumeric;
       const totalAmt = parseNum(c?.executedProjectValue || c?.projectValue);
-      const monthlyAmt = parseNum(c?.executedInstallmentAmount || c?.installmentAmount);
-      const totalMonths = monthlyAmt > 0 ? Math.ceil(totalAmt / monthlyAmt) : 0;
+      const scheduleInfo = buildCaseExpectedSchedule(c, visitDate);
+      const monthlyAmt = scheduleInfo.currentMonthly;
+      const totalMonths = scheduleInfo.totalMonths;
       const payments = Array.isArray(c?.payments) ? c.payments : [];
       const totalPaid = payments.reduce((sum, p) => sum + parseNum(p?.amount), 0);
       const rawRemaining = Math.max(0, totalAmt - totalPaid);
@@ -707,38 +894,24 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       let overdueCount = 0;
       let isOverdue = false;
 
-      if (!isExempted && !isCompleted && totalAmt > 0 && monthlyAmt > 0) {
-        const hasFirstDate = !!(c?.firstInstallmentDate);
-        const rawStart = c?.firstInstallmentDate || c?.executionDate || visitDate;
-        if (rawStart) {
-          const startDate = new Date(rawStart);
-          if (!isNaN(startDate.getTime())) {
-            const today = new Date();
-            for (let i = 1; i <= totalMonths; i++) {
-              const dueDate = new Date(startDate);
-              if (hasFirstDate) {
-                dueDate.setMonth(dueDate.getMonth() + (i - 1));
-              } else {
-                dueDate.setMonth(dueDate.getMonth() + i);
-              }
-              if (dueDate <= today) {
-                dueInstallmentsCount++;
-                const instAmt = (i === totalMonths && totalAmt % monthlyAmt !== 0)
-                  ? (totalAmt - (totalMonths - 1) * monthlyAmt)
-                  : monthlyAmt;
-                expectedDueAmount += instAmt;
-              } else {
-                break;
-              }
-            }
-            expectedDueAmount = Math.min(expectedDueAmount, totalAmt);
-
-            if (totalPaid < expectedDueAmount) {
-              overdueAmount = Math.min(remainingAmt, expectedDueAmount - totalPaid);
-              overdueCount = Math.ceil(overdueAmount / monthlyAmt);
-              isOverdue = overdueAmount > 0;
-            }
+      if (!isExempted && !isCompleted && totalAmt > 0 && monthlyAmt > 0 && scheduleInfo.hasScheduleAnchor) {
+        const today = new Date();
+        for (let i = 0; i < scheduleInfo.rows.length; i++) {
+          const row = scheduleInfo.rows[i];
+          const dueDate = new Date(row.dueDateStr);
+          if (!isNaN(dueDate.getTime()) && dueDate <= today) {
+            dueInstallmentsCount++;
+            expectedDueAmount += row.amount;
+          } else if (!isNaN(dueDate.getTime())) {
+            break;
           }
+        }
+        expectedDueAmount = Math.min(Math.round(expectedDueAmount * 100) / 100, totalAmt);
+
+        if (totalPaid < expectedDueAmount) {
+          overdueAmount = Math.min(remainingAmt, Math.round((expectedDueAmount - totalPaid) * 100) / 100);
+          overdueCount = monthlyAmt > 0 ? Math.ceil(overdueAmount / monthlyAmt) : 0;
+          isOverdue = overdueAmount > 0;
         }
       }
 
@@ -760,6 +933,8 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         overdueAmount,
         overdueCount,
         isOverdue,
+        installmentTiers: scheduleInfo.tiers,
+        hasInstallmentTiers: scheduleInfo.tiers.length > 1,
         repaymentState: isExempted ? 'exempted' : (isCompleted ? 'completed' : (isOverdue ? 'overdue' : (totalPaid > 0 ? 'active' : 'unpaid')))
       };
     };
@@ -8176,6 +8351,118 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const [newPaidDate, setNewPaidDate] = useState(() => getCurrentYearMonth());
       const [newNotes, setNewNotes] = useState('');
 
+      // State for editing monthly installment & step-up tiers directly in modal
+      const [isEditingMonthly, setIsEditingMonthly] = useState(false);
+      const [tierPrevAmount, setTierPrevAmount] = useState('');
+      const [tierNewAmount, setTierNewAmount] = useState('');
+      const [tierEffectiveMonth, setTierEffectiveMonth] = useState(() => getCurrentYearMonth());
+      const [tierApplyToAll, setTierApplyToAll] = useState(false);
+
+      const handleOpenEditMonthly = () => {
+        const existingTiers = fin.installmentTiers || [];
+        let suggestedPrev = monthlyAmount || '';
+        let suggestedMonth = getCurrentYearMonth();
+
+        if (existingTiers.length > 0) {
+          suggestedPrev = existingTiers[existingTiers.length - 1].amount;
+        } else if (payments.length > 0 && monthlyAmount > 0) {
+          const sortedPays = [...payments]
+            .filter(p => (parseArabicNumeric(p?.amount) || 0) > 0 && p?.paidDate)
+            .sort((a, b) => String(a.paidDate).localeCompare(String(b.paidDate)));
+          const earlierDiff = sortedPays.find(p => {
+            const amt = parseArabicNumeric(p.amount) || 0;
+            return amt > 0 && amt < monthlyAmount;
+          });
+          if (earlierDiff) {
+            suggestedPrev = parseArabicNumeric(earlierDiff.amount) || monthlyAmount;
+            const firstMatchLater = sortedPays.find(p => (parseArabicNumeric(p.amount) || 0) === monthlyAmount);
+            if (firstMatchLater && firstMatchLater.paidDate) {
+              const ep = extractYearMonthParts(firstMatchLater.paidDate);
+              suggestedMonth = `${ep.year}-${ep.month}`;
+            } else {
+              const ep = extractYearMonthParts(earlierDiff.paidDate);
+              const nextM = shiftDateStrByMonths(`${ep.year}-${ep.month}`, 1);
+              if (nextM) suggestedMonth = nextM.slice(0, 7);
+            }
+          }
+        }
+
+        setTierPrevAmount(suggestedPrev);
+        setTierNewAmount(monthlyAmount || '');
+        setTierEffectiveMonth(suggestedMonth);
+        setTierApplyToAll(payments.length === 0 && existingTiers.length === 0);
+        setIsEditingMonthly(true);
+      };
+
+      const handleSaveMonthlyTier = async (e) => {
+        if (e) e.preventDefault();
+        if (isSaving || isReadOnlyMode) return;
+        const newAmt = parseArabicNumeric(tierNewAmount);
+        const prevAmt = parseArabicNumeric(tierPrevAmount);
+        if (!newAmt || newAmt <= 0) {
+          window.notifyWarning('يرجى إدخال قيمة صحيحة للقسط الشهري الجديد.');
+          return;
+        }
+        if (!tierApplyToAll && !tierEffectiveMonth) {
+          window.notifyWarning('يرجى اختيار شهر بداية تطبيق القسط الجديد.');
+          return;
+        }
+
+        setIsSaving(true);
+        setSaveError('');
+        try {
+          const meta = applyInstallmentTierChange(caseObj, {
+            previousAmount: prevAmt,
+            newAmount: newAmt,
+            effectiveFromMonth: tierEffectiveMonth,
+            visitDate,
+            applyToAllMonths: tierApplyToAll
+          });
+          const res = await onSavePayments(undefined, meta);
+          if (res && res.ok) {
+            setIsEditingMonthly(false);
+            if (remainingAmount > 0) {
+              setNewAmount(Math.min(meta.installmentAmount, remainingAmount));
+            }
+            if (!res.offline) {
+              window.notifySuccess(
+                meta.installmentTiers && meta.installmentTiers.length > 1
+                  ? 'تم تحديث القسط الشهري وحفظ مراحل التعديل حسب الشهور بنجاح.'
+                  : 'تم تحديث قيمة القسط الشهري بنجاح.'
+              );
+            }
+          } else {
+            setSaveError((res && res.errorMsg) || 'تعذر حفظ تعديل القسط على الخادم.');
+          }
+        } finally {
+          setIsSaving(false);
+        }
+      };
+
+      const handleRemoveInstallmentTier = async (fromMonthToRemove) => {
+        if (isSaving || isReadOnlyMode) return;
+        const currentTiers = Array.isArray(fin.installmentTiers) ? fin.installmentTiers : [];
+        const remaining = currentTiers.filter(t => t.fromMonth !== fromMonthToRemove);
+        const nextTiers = remaining.length <= 1 ? [] : remaining;
+        const latestMonthly = remaining.length > 0 ? remaining[remaining.length - 1].amount : monthlyAmount;
+        setIsSaving(true);
+        setSaveError('');
+        try {
+          const res = await onSavePayments(undefined, {
+            installmentTiers: nextTiers,
+            installmentAmount: latestMonthly,
+            executedInstallmentAmount: latestMonthly
+          });
+          if (res && res.ok && !res.offline) {
+            window.notifySuccess('تم حذف مرحلة تعديل القسط وتحديث الجدول بنجاح.');
+          } else if (!res || !res.ok) {
+            setSaveError((res && res.errorMsg) || 'تعذر حذف مرحلة القسط.');
+          }
+        } finally {
+          setIsSaving(false);
+        }
+      };
+
       // State for editing firstInstallmentDate directly in modal
       const [isEditingFirstDate, setIsEditingFirstDate] = useState(false);
       const [tempFirstDate, setTempFirstDate] = useState(caseObj.firstInstallmentDate || '');
@@ -8325,35 +8612,35 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         });
       };
 
-      // Generate expected monthly schedule matched by payment month (YYYY-MM) + excess deducted from last installments
-      const baseSchedule = [];
-      const hasFirstDate = !!caseObj.firstInstallmentDate;
-      const startRefStr = caseObj.firstInstallmentDate || caseObj.executionDate || visitDate || new Date().toISOString().split('T')[0];
-
-      for (let i = 1; i <= Math.max(totalMonths, 1); i++) {
-        const offsetMonths = hasFirstDate ? (i - 1) : i;
-        const rawDueStr = shiftDateStrByMonths(startRefStr, offsetMonths);
-        const dp = extractYearMonthParts(rawDueStr);
-        const dayMatch = String(rawDueStr || '').match(/^\d{4}[-/]\d{1,2}[-/](\d{1,2})/);
-        const dayPart = dayMatch ? dayMatch[1].padStart(2, '0') : '01';
-        const dueDateStr = `${dp.year}-${dp.month}-${dayPart}`;
-        const dueMonthKey = `${dp.year}-${dp.month}`;
-        const expectedAmt = (i === totalMonths && monthlyAmount > 0 && totalAmount % monthlyAmount !== 0)
-          ? (totalAmount - (totalMonths - 1) * monthlyAmount)
-          : monthlyAmount;
-
-        baseSchedule.push({
-          monthNum: i,
-          dueDateStr,
-          dueMonthKey,
-          amount: expectedAmt,
-          paidDirect: 0,
-          paidFromFront: 0,
-          deductedFromBack: 0,
-          excessOverMonth: 0,
-          status: 'pending' // 'paid' | 'overpaid' | 'partial' | 'pending' | 'back_deducted' | 'back_paid'
-        });
-      }
+      // Generate expected monthly schedule (supports monthly installment step-ups) matched by YYYY-MM
+      const scheduleInfo = buildCaseExpectedSchedule(caseObj, visitDate);
+      const baseSchedule = scheduleInfo.rows.length > 0
+        ? scheduleInfo.rows.map(row => ({
+            ...row,
+            paidDirect: 0,
+            paidFromFront: 0,
+            deductedFromBack: 0,
+            excessOverMonth: 0,
+            status: 'pending' // 'paid' | 'overpaid' | 'partial' | 'pending' | 'back_deducted' | 'back_paid'
+          }))
+        : (() => {
+            const startRefStr = caseObj.firstInstallmentDate || caseObj.executionDate || visitDate || new Date().toISOString().split('T')[0];
+            const rawDueStr = shiftDateStrByMonths(startRefStr, caseObj.firstInstallmentDate ? 0 : 1);
+            const dp = extractYearMonthParts(rawDueStr);
+            const dayMatch = String(rawDueStr || '').match(/^\d{4}[-/]\d{1,2}[-/](\d{1,2})/);
+            const dayPart = dayMatch ? dayMatch[1].padStart(2, '0') : '01';
+            return [{
+              monthNum: 1,
+              dueDateStr: `${dp.year}-${dp.month}-${dayPart}`,
+              dueMonthKey: `${dp.year}-${dp.month}`,
+              amount: 0,
+              paidDirect: 0,
+              paidFromFront: 0,
+              deductedFromBack: 0,
+              excessOverMonth: 0,
+              status: 'paid'
+            }];
+          })();
 
       // Map recorded payments by their explicit YYYY-MM month key
       const monthToIdx = new Map();
@@ -8468,6 +8755,8 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const yearOptions = Array.from({ length: 11 }, (_, i) => String(currentYearNum - 4 + i));
       const newDateParts = extractYearMonthParts(newPaidDate);
       const editDateParts = extractYearMonthParts(editPaidDate);
+      const tierEffectiveParts = extractYearMonthParts(tierEffectiveMonth);
+      const selectedMonthExpected = getExpectedInstallmentForMonth(caseObj, newPaidDate, monthlyAmount);
 
       // Overdue & due calculations unified with InstallmentsPage & AnalyticsPage
       const todayStr = new Date().toISOString().split('T')[0];
@@ -8553,15 +8842,167 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                     </span>
                   </div>
                 )}
-                <div className={`${isExempted ? 'bg-slate-50 border-slate-200' : 'bg-purple-50/70 border-purple-200'} border rounded-xl p-3 text-center`}>
+                <div className={`${isExempted ? 'bg-slate-50 border-slate-200' : 'bg-purple-50/70 border-purple-200'} border rounded-xl p-3 text-center relative`}>
+                  {!isExempted && !isReadOnlyMode && (
+                    <button
+                      type="button"
+                      onClick={handleOpenEditMonthly}
+                      className="absolute top-2 left-2 p-1 rounded-lg text-purple-700 hover:bg-purple-100 transition-colors"
+                      title="تعديل / تعلية القسط من شهر محدد"
+                    >
+                      <Edit2 size={13} />
+                    </button>
+                  )}
                   <span className={`text-xs ${isExempted ? 'text-slate-600' : 'text-purple-800'} font-semibold block`}>
                     {isExempted ? 'المتبقي النشط' : 'القسط الشهري'}
                   </span>
                   <span className={`font-sans font-bold text-base sm:text-lg ${isExempted ? 'text-slate-500' : 'text-purple-700'} block mt-0.5`}>
                     {isExempted ? '0 ج.م (معفي)' : `${formatNumber(monthlyAmount)} ج.م`}
                   </span>
+                  {!isExempted && fin.hasInstallmentTiers && (
+                    <span className="text-[10px] font-bold text-purple-700 bg-purple-100 border border-purple-200 px-2 py-0.5 rounded-full inline-block mt-1">
+                      تعديل متدرج ({fin.installmentTiers.length} مراحل)
+                    </span>
+                  )}
                 </div>
               </div>
+
+              {/* Inline Installment Tier / Step-up Editor */}
+              {isEditingMonthly && !isExempted && (
+                <form onSubmit={handleSaveMonthlyTier} className="bg-purple-50/80 border-2 border-purple-300 rounded-xl p-4 space-y-3 shadow-xs animate-fade-in">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="font-bold text-sm text-purple-950 flex items-center gap-2">
+                      <span>📈</span>
+                      <span>تعديل / تعلية قيمة القسط الشهري</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingMonthly(false)}
+                      className="text-purple-700 hover:bg-purple-200/70 p-1 rounded-lg text-xs font-bold"
+                    >
+                      ✕ إغلاق
+                    </button>
+                  </div>
+
+                  {fin.installmentTiers && fin.installmentTiers.length > 0 && (
+                    <div className="bg-white/80 border border-purple-200 rounded-lg p-2.5 space-y-1.5">
+                      <div className="text-[11px] font-bold text-purple-900">مراحل القسط المسجلة حالياً:</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {fin.installmentTiers.map((tier, idx) => (
+                          <span key={tier.fromMonth} className="inline-flex items-center gap-1.5 bg-purple-100 text-purple-900 border border-purple-200 px-2.5 py-1 rounded-full text-[11px] font-bold">
+                            <span>
+                              {idx === 0 && (tier.fromMonth === '0000-01' || (scheduleInfo.startMonthKey && tier.fromMonth <= scheduleInfo.startMonthKey))
+                                ? 'من البداية'
+                                : `من ${formatPaymentMonthDisplay(tier.fromMonth)}`}
+                              : <strong className="font-sans">{formatNumber(tier.amount)} ج.م</strong>
+                            </span>
+                            {fin.installmentTiers.length > 1 && idx > 0 && (
+                              <button
+                                type="button"
+                                disabled={isSaving}
+                                onClick={() => handleRemoveInstallmentTier(tier.fromMonth)}
+                                className="text-rose-600 hover:text-rose-800 hover:bg-rose-100 rounded-full w-4 h-4 flex items-center justify-center font-sans leading-none"
+                                title="حذف هذه المرحلة"
+                              >
+                                ×
+                              </button>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    {!tierApplyToAll && (
+                      <div>
+                        <label className="block font-bold text-purple-950 mb-1">القسط السابق (للشهور الماضية) *</label>
+                        <input
+                          type="number"
+                          min="1"
+                          step="any"
+                          required={!tierApplyToAll}
+                          value={tierPrevAmount}
+                          onChange={(e) => setTierPrevAmount(e.target.value)}
+                          placeholder="مثلاً: 350"
+                          className="w-full rounded-lg border border-purple-300 p-2 font-sans font-bold text-purple-950 bg-white outline-none focus:border-purple-600"
+                        />
+                      </div>
+                    )}
+                    <div>
+                      <label className="block font-bold text-purple-950 mb-1">القسط الجديد (ج.م) *</label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="any"
+                        required
+                        value={tierNewAmount}
+                        onChange={(e) => setTierNewAmount(e.target.value)}
+                        placeholder="مثلاً: 500"
+                        className="w-full rounded-lg border border-purple-300 p-2 font-sans font-bold text-purple-950 bg-white outline-none focus:border-purple-600"
+                      />
+                    </div>
+                    {!tierApplyToAll && (
+                      <div>
+                        <label className="block font-bold text-purple-950 mb-1">تطبيق القسط الجديد بداية من شهر *</label>
+                        <div className="grid grid-cols-5 gap-1.5">
+                          <select
+                            value={tierEffectiveParts.month}
+                            onChange={(e) => setTierEffectiveMonth(`${tierEffectiveParts.year}-${e.target.value}`)}
+                            className="col-span-3 rounded-lg border border-purple-300 p-2 font-bold text-purple-950 bg-white outline-none focus:border-purple-600"
+                          >
+                            {ARABIC_MONTHS.map(m => (
+                              <option key={m.value} value={m.value}>{m.label}</option>
+                            ))}
+                          </select>
+                          <select
+                            value={tierEffectiveParts.year}
+                            onChange={(e) => setTierEffectiveMonth(`${e.target.value}-${tierEffectiveParts.month}`)}
+                            className="col-span-2 rounded-lg border border-purple-300 p-2 font-sans font-bold text-purple-950 bg-white outline-none focus:border-purple-600"
+                          >
+                            {yearOptions.map(y => (
+                              <option key={y} value={y}>{y}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-xs text-purple-900 font-semibold cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={tierApplyToAll}
+                      onChange={(e) => setTierApplyToAll(e.target.checked)}
+                      className="rounded border-purple-400 text-purple-700 focus:ring-purple-500"
+                    />
+                    <span>تطبيق القسط الجديد على جميع الشهور من بداية المشروع (تجاهل أي قسط سابق مختلف)</span>
+                  </label>
+
+                  {!tierApplyToAll && parseArabicNumeric(tierPrevAmount) > 0 && parseArabicNumeric(tierNewAmount) > 0 && (
+                    <div className="bg-white/90 border border-purple-200 rounded-lg px-3 py-2 text-[11px] text-purple-900">
+                      💡 <strong>ملخص التعديل:</strong> الشهور قبل <strong className="font-sans">{formatPaymentMonthDisplay(tierEffectiveMonth)}</strong> تُحتسب بقسط <strong className="font-sans">{formatNumber(parseArabicNumeric(tierPrevAmount))} ج.م</strong>، ومن <strong className="font-sans">{formatPaymentMonthDisplay(tierEffectiveMonth)}</strong> بقسط <strong className="font-sans">{formatNumber(parseArabicNumeric(tierNewAmount))} ج.م</strong> دون احتساب فرق نقص على الشهور الماضية.
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingMonthly(false)}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-gray-300 text-gray-700 text-xs font-bold hover:bg-gray-50"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSaving}
+                      className="px-4 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold shadow-xs disabled:opacity-60"
+                    >
+                      {isSaving ? 'جارٍ الحفظ...' : '✓ حفظ تعديل القسط'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {/* Exemption Alert Banner if exempted */}
               {isExempted && (
@@ -8770,15 +9211,15 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                           placeholder="المبلغ المدفوع..."
                           className="w-full rounded-lg border border-gray-300 p-2.5 text-sm focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 outline-none font-sans bg-white"
                         />
-                        {monthlyAmount > 0 && !isCompleted && (
+                        {selectedMonthExpected > 0 && !isCompleted && (
                           <div className="text-[10px] text-gray-500 mt-1 flex gap-2">
                             <span 
-                              onClick={() => setNewAmount(monthlyAmount)} 
+                              onClick={() => setNewAmount(Math.min(selectedMonthExpected, remainingAmount))} 
                               className="text-blue-600 cursor-pointer underline hover:text-blue-800 font-medium"
                             >
-                              قسط شهر ({formatNumber(monthlyAmount)})
+                              قسط الشهر ({formatNumber(Math.min(selectedMonthExpected, remainingAmount))})
                             </span>
-                            {remainingAmount > 0 && remainingAmount !== monthlyAmount && (
+                            {remainingAmount > 0 && remainingAmount !== selectedMonthExpected && (
                               <span 
                                 onClick={() => setNewAmount(remainingAmount)} 
                                 className="text-emerald-600 cursor-pointer underline hover:text-emerald-800 font-medium"
@@ -8997,8 +9438,13 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
               {/* Theoretical Monthly Installment Schedule */}
               <div>
                 <div className="flex justify-between items-center mb-2.5">
-                  <h4 className="font-bold text-sm text-gray-900 flex items-center gap-1.5">
+                  <h4 className="font-bold text-sm text-gray-900 flex items-center gap-1.5 flex-wrap">
                     <span>📅</span> جدول استحقاق الشهور المقدر ({totalMonths} شهر)
+                    {fin.hasInstallmentTiers && (
+                      <span className="text-[10px] font-bold text-purple-800 bg-purple-100 border border-purple-200 px-2 py-0.5 rounded-full">
+                        تعلية قسط متدرجة ⚡
+                      </span>
+                    )}
                   </h4>
                   {excess > 0 && (
                     <span className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full font-sans">
@@ -13315,7 +13761,9 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
             }
           : {
               action: 'تحديث بيانات قسط/إعفاء حالة',
-              details: `تحديث موعد أول قسط أو الإعفاء للحالة (${caseLabel}) في زيارة (${visitLabel}).`
+              details: caseMeta && caseMeta.installmentTiers !== undefined
+                ? `تحديث القسط الشهري (${caseMeta.installmentAmount || ''} ج.م) ومراحل التعلية للحالة (${caseLabel}) في زيارة (${visitLabel}).`
+                : `تحديث موعد أول قسط أو الإعفاء للحالة (${caseLabel}) في زيارة (${visitLabel}).`
             };
 
         const res = await onUpdateVisit(updatedVisit, activityInfo);
@@ -13401,6 +13849,33 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
               const shifted = targetFirstDate
                 ? shiftCasePaymentsByMonthChange(c, targetFirstDate, targetVisit.date)
                 : c;
+              const baseForTiers = {
+                ...shifted,
+                installmentTiers: Array.isArray(formValues.installmentTiers) ? formValues.installmentTiers : (shifted.installmentTiers || [])
+              };
+              let tierMeta;
+              if (formValues.enableStepUpFromMonth && formValues.tierEffectiveMonth) {
+                tierMeta = applyInstallmentTierChange(baseForTiers, {
+                  previousAmount: formValues.previousInstallmentAmount,
+                  newAmount: inst,
+                  effectiveFromMonth: formValues.tierEffectiveMonth,
+                  visitDate: targetVisit.date,
+                  applyToAllMonths: false
+                });
+              } else if (inst !== parseFloat(formValues.initialInstallmentAmount || 0)) {
+                tierMeta = {
+                  installmentAmount: inst,
+                  executedInstallmentAmount: inst,
+                  installmentTiers: []
+                };
+              } else {
+                const keptTiers = normalizeInstallmentTiers(baseForTiers.installmentTiers);
+                tierMeta = {
+                  installmentAmount: inst,
+                  executedInstallmentAmount: inst,
+                  installmentTiers: keptTiers
+                };
+              }
               return {
                 ...shifted,
                 name: formValues.caseName.trim(),
@@ -13411,8 +13886,9 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                 executedProjectType: formValues.projectType.trim(),
                 projectValue: val,
                 executedProjectValue: val,
-                installmentAmount: inst,
-                executedInstallmentAmount: inst,
+                installmentAmount: tierMeta.installmentAmount,
+                executedInstallmentAmount: tierMeta.executedInstallmentAmount,
+                installmentTiers: tierMeta.installmentTiers,
                 executionDate: formValues.executionDate || c.executionDate,
                 firstInstallmentDate: targetFirstDate,
                 notes: (formValues.notes || '').trim()
@@ -13651,17 +14127,49 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
       // Open edit case modal
       const handleOpenEditCase = (item) => {
         if (!item || !item.caseObj) return;
+        const currentInst = item.caseObj.executedInstallmentAmount || item.caseObj.installmentAmount || 0;
+        const existingTiers = normalizeInstallmentTiers(item.caseObj.installmentTiers || []);
+        const casePays = Array.isArray(item.caseObj.payments) ? item.caseObj.payments : [];
+        let suggestedPrevInst = existingTiers.length > 0 ? existingTiers[existingTiers.length - 1].amount : currentInst;
+        let suggestedEffMonth = getCurrentYearMonth();
+        if (existingTiers.length === 0 && casePays.length > 0 && currentInst > 0) {
+          const sortedPays = [...casePays]
+            .filter(p => (parseArabicNumeric(p?.amount) || 0) > 0 && p?.paidDate)
+            .sort((a, b) => String(a.paidDate).localeCompare(String(b.paidDate)));
+          const earlierDiff = sortedPays.find(p => {
+            const amt = parseArabicNumeric(p.amount) || 0;
+            return amt > 0 && amt < currentInst;
+          });
+          if (earlierDiff) {
+            suggestedPrevInst = parseArabicNumeric(earlierDiff.amount) || currentInst;
+            const firstLaterMatch = sortedPays.find(p => (parseArabicNumeric(p.amount) || 0) === currentInst);
+            if (firstLaterMatch && firstLaterMatch.paidDate) {
+              const ep = extractYearMonthParts(firstLaterMatch.paidDate);
+              suggestedEffMonth = `${ep.year}-${ep.month}`;
+            } else {
+              const ep = extractYearMonthParts(earlierDiff.paidDate);
+              const nextM = shiftDateStrByMonths(`${ep.year}-${ep.month}`, 1);
+              if (nextM) suggestedEffMonth = nextM.slice(0, 7);
+            }
+          }
+        }
         setEditingCaseInfo({
           visitId: item.visitId,
           churchId: item.churchId,
           groupId: item.groupId,
+          visitDate: item.visitDate || '',
           caseObj: item.caseObj,
           formValues: {
             caseName: item.caseObj.caseName || item.caseObj.name || '',
             nationalId: item.caseObj.nationalId || '',
             projectType: item.caseObj.executedProjectType || item.caseObj.projectType || '',
             projectValue: item.caseObj.executedProjectValue || item.caseObj.projectValue || 0,
-            installmentAmount: item.caseObj.executedInstallmentAmount || item.caseObj.installmentAmount || 0,
+            installmentAmount: currentInst,
+            initialInstallmentAmount: currentInst,
+            previousInstallmentAmount: suggestedPrevInst,
+            tierEffectiveMonth: suggestedEffMonth,
+            enableStepUpFromMonth: false,
+            installmentTiers: existingTiers,
             executionDate: item.caseObj.executionDate || '',
             firstInstallmentDate: item.caseObj.firstInstallmentDate || '',
             notes: item.caseObj.notes || ''
@@ -15692,13 +16200,125 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                           step="any"
                           required
                           value={editingCaseInfo.formValues.installmentAmount}
-                          onChange={(e) => setEditingCaseInfo(prev => ({
-                            ...prev,
-                            formValues: { ...prev.formValues, installmentAmount: e.target.value }
-                          }))}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setEditingCaseInfo(prev => {
+                              const hasPays = (prev.caseObj?.payments || []).length > 0;
+                              const changed = parseFloat(nextVal || 0) !== parseFloat(prev.formValues.initialInstallmentAmount || 0);
+                              return {
+                                ...prev,
+                                formValues: {
+                                  ...prev.formValues,
+                                  installmentAmount: nextVal,
+                                  enableStepUpFromMonth: changed && hasPays ? true : prev.formValues.enableStepUpFromMonth
+                                }
+                              };
+                            });
+                          }}
                           className="w-full rounded-xl border border-gray-300 p-2 text-xs font-sans font-bold text-amber-900 outline-none focus:border-[#002f6c]"
                         />
                       </div>
+                    </div>
+
+                    {/* Step-up / Installment tier control */}
+                    <div className="bg-purple-50/70 border border-purple-200 rounded-xl p-3 space-y-2.5">
+                      <label className="flex items-center gap-2 text-xs font-bold text-purple-950 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={!!editingCaseInfo.formValues.enableStepUpFromMonth}
+                          onChange={(e) => setEditingCaseInfo(prev => ({
+                            ...prev,
+                            formValues: { ...prev.formValues, enableStepUpFromMonth: e.target.checked }
+                          }))}
+                          className="rounded border-purple-400 text-purple-700 focus:ring-purple-500"
+                        />
+                        <span>📈 تطبيق القسط المعدل من شهر محدد (حفظ القسط السابق للشهور الماضية)</span>
+                      </label>
+
+                      {Array.isArray(editingCaseInfo.formValues.installmentTiers) && editingCaseInfo.formValues.installmentTiers.length > 1 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {editingCaseInfo.formValues.installmentTiers.map((tier, idx) => (
+                            <span key={tier.fromMonth} className="inline-flex items-center gap-1 bg-white border border-purple-200 text-purple-900 px-2 py-0.5 rounded-full text-[11px] font-bold">
+                              <span>
+                                {idx === 0 && tier.fromMonth === '0000-01' ? 'من البداية' : `من ${formatPaymentMonthDisplay(tier.fromMonth)}`}:
+                                {' '}<strong className="font-sans">{formatNumber(tier.amount)} ج.م</strong>
+                              </span>
+                              {idx > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingCaseInfo(prev => {
+                                    const filtered = (prev.formValues.installmentTiers || []).filter(t => t.fromMonth !== tier.fromMonth);
+                                    return {
+                                      ...prev,
+                                      formValues: {
+                                        ...prev.formValues,
+                                        installmentTiers: filtered.length <= 1 ? [] : filtered
+                                      }
+                                    };
+                                  })}
+                                  className="text-rose-600 hover:text-rose-800 px-1 font-sans"
+                                  title="حذف المرحلة"
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {editingCaseInfo.formValues.enableStepUpFromMonth && (() => {
+                        const effParts = extractYearMonthParts(editingCaseInfo.formValues.tierEffectiveMonth || getCurrentYearMonth());
+                        const curY = new Date().getFullYear();
+                        const yrOpts = Array.from({ length: 11 }, (_, i) => String(curY - 4 + i));
+                        return (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-purple-200/80">
+                            <div>
+                              <label className="block font-bold text-purple-900 mb-1">القسط السابق للشهور الماضية (ج.م)</label>
+                              <input
+                                type="number"
+                                min="1"
+                                step="any"
+                                value={editingCaseInfo.formValues.previousInstallmentAmount}
+                                onChange={(e) => setEditingCaseInfo(prev => ({
+                                  ...prev,
+                                  formValues: { ...prev.formValues, previousInstallmentAmount: e.target.value }
+                                }))}
+                                className="w-full rounded-xl border border-purple-300 bg-white p-2 text-xs font-sans font-bold text-purple-950 outline-none focus:border-purple-600"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-bold text-purple-900 mb-1">يبدأ القسط الجديد من شهر</label>
+                              <div className="grid grid-cols-5 gap-1.5">
+                                <select
+                                  value={effParts.month}
+                                  onChange={(e) => setEditingCaseInfo(prev => ({
+                                    ...prev,
+                                    formValues: { ...prev.formValues, tierEffectiveMonth: `${effParts.year}-${e.target.value}` }
+                                  }))}
+                                  className="col-span-3 rounded-xl border border-purple-300 bg-white p-2 text-xs font-bold text-purple-950 outline-none focus:border-purple-600"
+                                >
+                                  {ARABIC_MONTHS.map(m => (
+                                    <option key={m.value} value={m.value}>{m.label}</option>
+                                  ))}
+                                </select>
+                                <select
+                                  value={effParts.year}
+                                  onChange={(e) => setEditingCaseInfo(prev => ({
+                                    ...prev,
+                                    formValues: { ...prev.formValues, tierEffectiveMonth: `${e.target.value}-${effParts.month}` }
+                                  }))}
+                                  className="col-span-2 rounded-xl border border-purple-300 bg-white p-2 text-xs font-sans font-bold text-purple-950 outline-none focus:border-purple-600"
+                                >
+                                  {yrOpts.map(y => (
+                                    <option key={y} value={y}>{y}</option>
+                                  ))}
+                                </select>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -22674,7 +23294,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796819546557";
+      const CLIENT_BUILD_ID = "1796820269247";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
