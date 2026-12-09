@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796805661140" />
+  <meta name="app-build-id" content="1796806141039" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -1434,7 +1434,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const scopeLabel = scope === 'region'
         ? `منطقة / مركز: ${targetRegion}`
         : (scope === 'church' && targetChurchObj)
-          ? `كنيسة: ${targetChurchObj.churchName} (${targetChurchObj.regionName || ''})`
+          ? `كنيسة: ${targetChurchObj.churchName}${targetChurchObj.regionName ? ` — ${targetChurchObj.regionName}` : ''}`
           : 'الزيارة بالكامل';
 
       const buildServantsSectionHtml = (chEntry) => {
@@ -1442,7 +1442,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         const churchTitle = [
           ch.churchName || 'كنيسة',
           ch.villageName ? `قرية ${ch.villageName}` : '',
-          ch.regionName ? `(${ch.regionName})` : ''
+          ch.regionName ? `مركز ${ch.regionName}` : ''
         ].filter(Boolean).join(' — ');
 
         const groupsHtml = chEntry.groups.map(grp => {
@@ -1466,8 +1466,8 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                     <th style="width:6%">م</th>
                     <th style="width:25%">اسم الحالة</th>
                     <th style="width:21%">نوع المشروع</th>
-                    <th style="width:13%">القيمة (ج.م)</th>
-                    <th style="width:13%">القسط (ج.م)</th>
+                    <th style="width:13%">القيمة ج.م</th>
+                    <th style="width:13%">القسط ج.م</th>
                     <th style="width:22%">ملاحظات</th>
                   </tr>
                 </thead>
@@ -1546,9 +1546,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const pageCssSize = isServantsCompact ? 'A4 portrait' : 'A4 landscape';
       const stylesCss = `
   @page { size: ${pageCssSize}; margin: 11mm; }
-  .pdf-export-root, .pdf-export-root * { box-sizing: border-box; letter-spacing: 0 !important; word-spacing: 1.5px !important; font-feature-settings: normal !important; }
+  .pdf-export-root, .pdf-export-root * { box-sizing: border-box; letter-spacing: 0 !important; word-spacing: 3px !important; font-feature-settings: normal !important; }
   .pdf-export-root {
-    font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
+    font-family: 'IBM Plex Sans Arabic', 'Tahoma', 'Cairo', 'Segoe UI', Arial, sans-serif;
     color: #0f172a;
     background: #ffffff;
     direction: rtl;
@@ -1675,21 +1675,24 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
   <div class="doc-header">
     <div class="doc-title-row">
       <div class="doc-brand">✝️ خدمة الأنبا كاراس لمتابعة المشاريع</div>
-      <div style="font-size:13px;font-weight:700;color:#002f6c;">${escapeHtmlForPrint(docTitle)}</div>
+      <div style="font-size:13px;font-weight:700;color:#002f6c;display:flex;align-items:center;gap:6px;">
+        <span>${escapeHtmlForPrint(docTitle.replace(/\s*-\s*\d{4}[-/]\d{1,2}[-/]\d{1,2}$/, ''))}</span>
+        ${visitData?.date ? `<span dir="ltr" style="unicode-bidi:isolate;">${escapeHtmlForPrint(visitData.date)}</span>` : ''}
+      </div>
     </div>
     <div class="doc-meta">
       <span><strong>الزيارة:</strong> ${escapeHtmlForPrint(visitData.location || 'بدون اسم')}</span>
-      <span><strong>التاريخ:</strong> ${escapeHtmlForPrint(visitData.date || '—')}</span>
+      <span><strong>التاريخ:</strong> <span dir="ltr" style="unicode-bidi:isolate;">${escapeHtmlForPrint(visitData.date || '—')}</span></span>
       <span><strong>النطاق:</strong> ${escapeHtmlForPrint(scopeLabel)}</span>
       <span><strong>إجمالي الحالات:</strong> ${escapeHtmlForPrint(formatNumber(grandTotals.projects))} حالة</span>
     </div>
   </div>
 
   <div class="grand-summary">
-    <span>الإجمالي العام (${escapeHtmlForPrint(formatNumber(grandTotals.projects))} مشروع${grandTotals.cancelled > 0 ? ` + ${escapeHtmlForPrint(formatNumber(grandTotals.cancelled))} ملغي` : ''})</span>
+    <span>الإجمالي العام: ${escapeHtmlForPrint(formatNumber(grandTotals.projects))} مشروع${grandTotals.cancelled > 0 ? ` + ${escapeHtmlForPrint(formatNumber(grandTotals.cancelled))} ملغي` : ''}</span>
     <span>إجمالي قيمة المشاريع: ${escapeHtmlForPrint(formatNumber(grandTotals.approvedValue))} ج.م</span>
     <span>إجمالي الأقساط الشهرية: ${escapeHtmlForPrint(formatNumber(grandTotals.approvedInstallments))} ج.م</span>
-    ${!isServantsCompact ? `<span>المنفذ الفعلي: ${escapeHtmlForPrint(formatNumber(grandTotals.executedValue))} ج.م (قسط: ${escapeHtmlForPrint(formatNumber(grandTotals.executedInstallments))} ج.م)</span>` : ''}
+    ${!isServantsCompact ? `<span>المنفذ الفعلي: ${escapeHtmlForPrint(formatNumber(grandTotals.executedValue))} ج.م — القسط: ${escapeHtmlForPrint(formatNumber(grandTotals.executedInstallments))} ج.م</span>` : ''}
   </div>
 
   ${bodySectionsHtml}
@@ -1768,10 +1771,10 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           .set({
             margin: [8, 8, 8, 8],
             filename: `${parts.safeFileName}.pdf`,
-            image: { type: 'jpeg', quality: 0.96 },
-            html2canvas: { scale: 2, useCORS: true, logging: false, scrollX: 0, scrollY: 0, windowWidth: captureWidth },
+            image: { type: 'png' },
+            html2canvas: { scale: 3, useCORS: true, logging: false, scrollX: 0, scrollY: 0, windowWidth: captureWidth },
             jsPDF: { unit: 'mm', format: 'a4', orientation: parts.isServantsCompact ? 'portrait' : 'landscape' },
-            pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
+            pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.doc-header', '.grand-summary', '.church-header', '.group-header'] }
           })
           .from(reportNode)
           .save();
@@ -22085,7 +22088,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796805661140";
+      const CLIENT_BUILD_ID = "1796806141039";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
