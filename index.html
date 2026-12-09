@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796800456126" />
+  <meta name="app-build-id" content="1796801370102" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -335,6 +335,8 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     /**
      * Transfer one or more cases within the same visit to either an existing church
      * or a newly created church inside that visit. Preserves all case fields and payments.
+     * Supports keeping each case's original servants group name by default, selecting
+     * any servants group across the entire visit, or creating a custom servants group.
      */
     const transferCasesWithinVisit = (visit, caseIds, targetConfig) => {
       if (!visit || !Array.isArray(caseIds) || caseIds.length === 0 || !targetConfig) {
@@ -352,16 +354,16 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         return { changed: false, updatedVisit: visit, movedCount: 0, movedNames: [], sourceChurches: [], targetChurchName: '' };
       }
 
-      let resolvedGroupId = targetConfig.targetGroupId || '';
-      const createNewGroupInExisting = !isNewChurch && (
-        resolvedGroupId === '__new__' ||
-        !resolvedGroupId && (!targetChurch.servantsGroups || targetChurch.servantsGroups.length === 0)
-      );
-      if (!isNewChurch && !createNewGroupInExisting && !resolvedGroupId) {
-        resolvedGroupId = targetChurch.servantsGroups[0].id;
+      const servantMode = targetConfig.servantMode || (targetConfig.targetGroupId === '__new__' ? 'new_group' : (targetConfig.targetGroupId ? 'visit_group' : 'keep_original'));
+      let chosenVisitGroup = null;
+      if (servantMode === 'visit_group' && targetConfig.targetGroupId) {
+        (visit.churches || []).forEach(ch => {
+          const found = (ch.servantsGroups || []).find(sg => sg.id === targetConfig.targetGroupId);
+          if (found) chosenVisitGroup = { group: found, churchId: ch.id };
+        });
       }
 
-      const movedCases = [];
+      const movedEntries = [];
       const movedNames = [];
       const sourceChurchSet = new Set();
 
@@ -369,9 +371,13 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         const updatedGroups = (ch.servantsGroups || []).map(sg => {
           const remaining = [];
           (sg.cases || []).forEach(c => {
-            const isTargetSameLocation = !isNewChurch && ch.id === targetChurchId && !createNewGroupInExisting && sg.id === resolvedGroupId;
-            if (idSet.has(c.id) && !isTargetSameLocation) {
-              movedCases.push(c);
+            const isSameChurch = !isNewChurch && ch.id === targetChurchId;
+            const isSameExactGroup = isSameChurch && (
+              servantMode === 'keep_original' ||
+              (servantMode === 'visit_group' && sg.id === targetConfig.targetGroupId)
+            );
+            if (idSet.has(c.id) && !isSameExactGroup) {
+              movedEntries.push({ caseObj: c, sourceServants: (sg.servantsNames || '').trim() });
               movedNames.push(c.caseName || c.name || 'حالة');
               sourceChurchSet.add(ch.churchName || 'كنيسة غير محددة');
             } else {
@@ -383,9 +389,48 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         return { ...ch, servantsGroups: updatedGroups };
       });
 
-      if (movedCases.length === 0) {
+      if (movedEntries.length === 0) {
         return { changed: false, updatedVisit: visit, movedCount: 0, movedNames: [], sourceChurches: [], targetChurchName: '' };
       }
+
+      const mergeMovedIntoGroups = (existingGroups) => {
+        const groups = (existingGroups || []).map(sg => ({ ...sg, cases: [...(sg.cases || [])] }));
+        if (servantMode === 'visit_group' && chosenVisitGroup) {
+          const directTarget = groups.find(sg => sg.id === chosenVisitGroup.group.id);
+          const movedObjs = movedEntries.map(e => e.caseObj);
+          if (directTarget) {
+            directTarget.cases.push(...movedObjs);
+            return groups;
+          }
+          const chosenName = (chosenVisitGroup.group.servantsNames || '').trim();
+          const matchingByName = chosenName
+            ? groups.find(sg => (sg.servantsNames || '').trim() === chosenName)
+            : null;
+          if (matchingByName) {
+            matchingByName.cases.push(...movedObjs);
+          } else {
+            groups.push({ id: uuidv4(), servantsNames: chosenName, cases: movedObjs });
+          }
+          return groups;
+        }
+
+        if (servantMode === 'new_group') {
+          const customName = (targetConfig.newServantsNames || targetConfig.servantsNames || '').trim();
+          groups.push({ id: uuidv4(), servantsNames: customName, cases: movedEntries.map(e => e.caseObj) });
+          return groups;
+        }
+
+        // Default: 'keep_original' -> match by exact servantsNames or create group with original servant name
+        movedEntries.forEach(({ caseObj, sourceServants }) => {
+          const match = groups.find(sg => (sg.servantsNames || '').trim() === sourceServants);
+          if (match) {
+            match.cases.push(caseObj);
+          } else {
+            groups.push({ id: uuidv4(), servantsNames: sourceServants, cases: [caseObj] });
+          }
+        });
+        return groups;
+      };
 
       let finalChurches = strippedChurches;
       let targetChurchName = '';
@@ -401,40 +446,23 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           regionName: canonicalRegion,
           villageName: (targetConfig.villageName || '').trim(),
           churchName: cleanChurchName,
-          servantsGroups: [{
-            id: uuidv4(),
-            servantsNames: (targetConfig.servantsNames || '').trim(),
-            cases: movedCases
-          }]
+          servantsGroups: mergeMovedIntoGroups([])
         };
         finalChurches = [newChurch, ...strippedChurches];
         targetChurchName = cleanChurchName;
       } else {
         targetChurchName = targetChurch.churchName || 'كنيسة';
-        finalChurches = strippedChurches.map(ch => {
-          if (ch.id !== targetChurchId) return ch;
-          const groups = ch.servantsGroups || [];
-          if (createNewGroupInExisting) {
-            const newGroup = {
-              id: uuidv4(),
-              servantsNames: (targetConfig.newServantsNames || '').trim(),
-              cases: movedCases
-            };
-            return { ...ch, servantsGroups: [...groups, newGroup] };
-          }
-          const updatedGroups = groups.map(sg => (
-            sg.id === resolvedGroupId
-              ? { ...sg, cases: [...(sg.cases || []), ...movedCases] }
-              : sg
-          ));
-          return { ...ch, servantsGroups: updatedGroups };
-        });
+        finalChurches = strippedChurches.map(ch => (
+          ch.id === targetChurchId
+            ? { ...ch, servantsGroups: mergeMovedIntoGroups(ch.servantsGroups) }
+            : ch
+        ));
       }
 
       return {
         changed: true,
         updatedVisit: { ...visit, churches: finalChurches, updatedAt: Date.now() },
-        movedCount: movedCases.length,
+        movedCount: movedEntries.length,
         movedNames,
         sourceChurches: Array.from(sourceChurchSet),
         targetChurchName
@@ -506,6 +534,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     const ArrowRightLeft = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>;
     const Undo2 = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>;
     const Redo2 = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"/></svg>;
+    const Printer = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>;
     const Mic = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>;
     const MapPin = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>;
     const Download = ({ size=24, className='' }) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>;
@@ -1135,14 +1164,574 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     }
 
 
-    // --- EXPORT FUNCTION ---
-    const handleExportExcel = (visitData, options = { scope: 'full', targetRegion: '', targetChurchId: '', targetChurchObj: null, includeCancelled: false }) => {
+    // --- SHARED EXPORT DATA COLLECTOR ---
+    const collectVisitExportData = (visitData, options = {}) => {
+      const { scope = 'full', targetRegion = '', targetChurchId = '', includeCancelled = false } = options;
+      let targetChurches = visitData?.churches || [];
+      if (scope === 'region') {
+        targetChurches = targetChurches.filter(ch => ch.regionName === targetRegion);
+      } else if (scope === 'church') {
+        targetChurches = targetChurches.filter(ch => ch.id === targetChurchId);
+      }
+
+      const churchesData = [];
+      let grandTotalProjects = 0;
+      let grandTotalCancelled = 0;
+      let grandTotalApprovedValue = 0;
+      let grandTotalExecutedValue = 0;
+      let grandTotalApprovedInstallments = 0;
+      let grandTotalExecutedInstallments = 0;
+
+      targetChurches.forEach(churchLoc => {
+        let churchSerial = 1;
+        let churchCasesCount = 0;
+        let churchCancelledCount = 0;
+        let churchApprovedVal = 0;
+        let churchApprovedInst = 0;
+        let churchExecutedVal = 0;
+        let churchExecutedInst = 0;
+        const groupsData = [];
+
+        (churchLoc.servantsGroups || []).forEach(sg => {
+          const rows = [];
+          (sg.cases || []).forEach(c => {
+            if (c.status === 'cancelled' && !includeCancelled) return;
+            const isExec = c.status === 'executed';
+            const statusLabel = STATUS_CONFIG[c.status || 'initial']?.label || 'موافقة مبدئية';
+            const projectVal = parseArabicNumeric(c.projectValue) || 0;
+            const execVal = isExec && c.executedProjectValue ? parseArabicNumeric(c.executedProjectValue) : (isExec ? projectVal : '');
+            const instVal = parseArabicNumeric(c.installmentAmount) || 0;
+            const execInstVal = isExec && c.executedInstallmentAmount ? parseArabicNumeric(c.executedInstallmentAmount) : (isExec ? instVal : '');
+            const execType = isExec ? (c.executedProjectType || c.projectType) : '';
+            const execDate = isExec ? (c.executionDate || '') : '';
+            let fullNotes = c.notes || '';
+            if (c.executionNotes) {
+              fullNotes = fullNotes ? `${fullNotes} | ملاحظات التنفيذ: ${c.executionNotes}` : `ملاحظات التنفيذ: ${c.executionNotes}`;
+            }
+
+            rows.push({
+              serial: churchSerial++,
+              caseObj: c,
+              name: c.caseName || c.name || '',
+              statusLabel,
+              projectType: c.projectType || '',
+              execType,
+              projectVal,
+              execVal,
+              instVal,
+              execInstVal,
+              execDate,
+              fullNotes
+            });
+
+            if (c.status === 'cancelled') {
+              churchCancelledCount++;
+              grandTotalCancelled++;
+            } else {
+              churchCasesCount++;
+              grandTotalProjects++;
+              churchApprovedVal += projectVal;
+              churchApprovedInst += instVal;
+              grandTotalApprovedValue += projectVal;
+              grandTotalApprovedInstallments += instVal;
+              if (isExec && typeof execVal === 'number') {
+                churchExecutedVal += execVal;
+                grandTotalExecutedValue += execVal;
+              }
+              if (isExec && typeof execInstVal === 'number') {
+                churchExecutedInst += execInstVal;
+                grandTotalExecutedInstallments += execInstVal;
+              }
+            }
+          });
+          if (rows.length > 0) {
+            groupsData.push({ group: sg, servantsNames: sg.servantsNames || '', rows });
+          }
+        });
+
+        if (groupsData.length > 0) {
+          churchesData.push({
+            church: churchLoc,
+            groups: groupsData,
+            totals: {
+              casesCount: churchCasesCount,
+              cancelledCount: churchCancelledCount,
+              approvedValue: churchApprovedVal,
+              approvedInstallments: churchApprovedInst,
+              executedValue: churchExecutedVal,
+              executedInstallments: churchExecutedInst
+            }
+          });
+        }
+      });
+
+      return {
+        churchesData,
+        grandTotals: {
+          projects: grandTotalProjects,
+          cancelled: grandTotalCancelled,
+          approvedValue: grandTotalApprovedValue,
+          executedValue: grandTotalExecutedValue,
+          approvedInstallments: grandTotalApprovedInstallments,
+          executedInstallments: grandTotalExecutedInstallments
+        }
+      };
+    };
+
+    const escapeHtmlForPrint = (val) => String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .split('"').join('&quot;');
+
+    // --- PDF / PRINT EXPORT FUNCTION ---
+    const handleExportPdfPrint = (visitData, options = {}) => {
+      const { scope = 'full', targetRegion = '', targetChurchObj = null, template = 'servants' } = options;
+      const { churchesData, grandTotals } = collectVisitExportData(visitData, options);
+
+      if (churchesData.length === 0) {
+        alert('لا توجد بيانات للتصدير والطباعة.');
+        return;
+      }
+
+      const isServantsCompact = template === 'servants';
+      const scopeLabel = scope === 'region'
+        ? `منطقة / مركز: ${targetRegion}`
+        : (scope === 'church' && targetChurchObj)
+          ? `كنيسة: ${targetChurchObj.churchName} (${targetChurchObj.regionName || ''})`
+          : 'الزيارة بالكامل';
+
+      const buildServantsSectionHtml = (chEntry) => {
+        const ch = chEntry.church;
+        const churchTitle = [
+          ch.churchName || 'كنيسة',
+          ch.villageName ? `قرية ${ch.villageName}` : '',
+          ch.regionName ? `(${ch.regionName})` : ''
+        ].filter(Boolean).join(' — ');
+
+        const groupsHtml = chEntry.groups.map(grp => {
+          const rowsHtml = grp.rows.map(r => `
+            <tr>
+              <td class="c-center c-num">${escapeHtmlForPrint(formatNumber(r.serial))}</td>
+              <td class="c-right c-bold">${escapeHtmlForPrint(r.name)}</td>
+              <td class="c-right">${escapeHtmlForPrint(r.projectType)}</td>
+              <td class="c-center c-num">${escapeHtmlForPrint(formatNumber(r.projectVal))}</td>
+              <td class="c-center c-num">${escapeHtmlForPrint(formatNumber(r.instVal))}</td>
+              <td class="c-right c-notes">${escapeHtmlForPrint(r.fullNotes || '—')}</td>
+            </tr>
+          `).join('');
+
+          return `
+            <div class="group-block">
+              <div class="group-header">👥 الخدام المسؤولون: <strong>${escapeHtmlForPrint(grp.servantsNames || 'غير محدد')}</strong> <span class="badge">${escapeHtmlForPrint(formatNumber(grp.rows.length))} حالة</span></div>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width:6%">م</th>
+                    <th style="width:25%">اسم الحالة</th>
+                    <th style="width:21%">نوع المشروع</th>
+                    <th style="width:13%">القيمة (ج.م)</th>
+                    <th style="width:13%">القسط (ج.م)</th>
+                    <th style="width:22%">ملاحظات</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rowsHtml}
+                </tbody>
+              </table>
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <section class="church-section">
+            <div class="church-header">
+              <span>⛪ ${escapeHtmlForPrint(churchTitle)}</span>
+              <span class="church-stats">${escapeHtmlForPrint(formatNumber(chEntry.totals.casesCount))} حالة • إجمالي المشاريع: ${escapeHtmlForPrint(formatNumber(chEntry.totals.approvedValue))} ج.م • إجمالي الأقساط: ${escapeHtmlForPrint(formatNumber(chEntry.totals.approvedInstallments))} ج.م</span>
+            </div>
+            ${groupsHtml}
+          </section>
+        `;
+      };
+
+      const buildFullSectionHtml = (chEntry) => {
+        const ch = chEntry.church;
+        const churchTitle = [ch.churchName || 'كنيسة', ch.villageName || '', ch.regionName || ''].filter(Boolean).join(' — ');
+        const allRowsHtml = chEntry.groups.map(grp => grp.rows.map(r => `
+          <tr>
+            <td class="c-center c-num">${escapeHtmlForPrint(formatNumber(r.serial))}</td>
+            <td class="c-right">${escapeHtmlForPrint(grp.servantsNames || '—')}</td>
+            <td class="c-right c-bold">${escapeHtmlForPrint(r.name)}</td>
+            <td class="c-center">${escapeHtmlForPrint(r.statusLabel)}</td>
+            <td class="c-right">${escapeHtmlForPrint(r.projectType)}</td>
+            <td class="c-right">${escapeHtmlForPrint(r.execType || '—')}</td>
+            <td class="c-center c-num">${escapeHtmlForPrint(formatNumber(r.projectVal))}</td>
+            <td class="c-center c-num">${r.execVal !== '' ? escapeHtmlForPrint(formatNumber(r.execVal)) : '—'}</td>
+            <td class="c-center c-num">${escapeHtmlForPrint(formatNumber(r.instVal))}</td>
+            <td class="c-center c-num">${r.execInstVal !== '' ? escapeHtmlForPrint(formatNumber(r.execInstVal)) : '—'}</td>
+            <td class="c-center c-num">${escapeHtmlForPrint(r.execDate || '—')}</td>
+            <td class="c-right c-notes">${escapeHtmlForPrint(r.fullNotes || '—')}</td>
+          </tr>
+        `).join('')).join('');
+
+        return `
+          <section class="church-section">
+            <div class="church-header">
+              <span>⛪ ${escapeHtmlForPrint(churchTitle)}</span>
+              <span class="church-stats">${escapeHtmlForPrint(formatNumber(chEntry.totals.casesCount))} حالة</span>
+            </div>
+            <table class="data-table full-table">
+              <thead>
+                <tr>
+                  <th style="width:4%">م</th>
+                  <th style="width:11%">الخدام</th>
+                  <th style="width:13%">اسم الحالة</th>
+                  <th style="width:8%">الحالة</th>
+                  <th style="width:10%">المشروع</th>
+                  <th style="width:10%">المنفذ</th>
+                  <th style="width:7%">القيمة</th>
+                  <th style="width:7%">المنفذة</th>
+                  <th style="width:6%">القسط</th>
+                  <th style="width:6%">المنفذ</th>
+                  <th style="width:8%">التاريخ</th>
+                  <th style="width:10%">ملاحظات</th>
+                </tr>
+              </thead>
+              <tbody>${allRowsHtml}</tbody>
+            </table>
+          </section>
+        `;
+      };
+
+      const bodySectionsHtml = churchesData
+        .map(chEntry => (isServantsCompact ? buildServantsSectionHtml(chEntry) : buildFullSectionHtml(chEntry)))
+        .join('');
+
+      const pageCssSize = isServantsCompact ? 'A4 portrait' : 'A4 landscape';
+      const htmlDoc = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<title>كشف ${escapeHtmlForPrint(visitData.location || 'الزيارة')}</title>
+<style>
+  @page { size: ${pageCssSize}; margin: 11mm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+    color: #0f172a;
+    margin: 0;
+    padding: 14px;
+    background: #ffffff;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    direction: rtl;
+  }
+  .no-print {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: #002f6c;
+    color: #fff;
+    padding: 10px 14px;
+    border-radius: 10px;
+    margin-bottom: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  }
+  .no-print button {
+    border: none;
+    border-radius: 8px;
+    padding: 8px 16px;
+    font-weight: 700;
+    font-size: 13px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .btn-print { background: #d4af37; color: #002f6c; }
+  .btn-close { background: rgba(255,255,255,0.15); color: #fff; }
+  .doc-header {
+    border: 2px solid #002f6c;
+    border-radius: 10px;
+    padding: 12px 16px;
+    margin-bottom: 14px;
+    background: #f8fafc;
+  }
+  .doc-title-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    border-bottom: 1px solid #cbd5e1;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+  }
+  .doc-brand { font-size: 16px; font-weight: 800; color: #002f6c; }
+  .doc-subtitle { font-size: 12px; font-weight: 700; color: #1e40af; background: #dbeafe; padding: 3px 10px; border-radius: 999px; }
+  .doc-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    font-size: 12px;
+    color: #334155;
+  }
+  .church-section {
+    margin-bottom: 14px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .church-header {
+    background: #002f6c;
+    color: #fff;
+    padding: 8px 12px;
+    font-size: 13px;
+    font-weight: 700;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .church-stats { font-size: 11px; color: #fde68a; font-weight: 600; }
+  .group-block { border-top: 1px solid #e2e8f0; }
+  .group-header {
+    background: #eff6ff;
+    color: #1e3a8a;
+    padding: 6px 12px;
+    font-size: 12px;
+    border-bottom: 1px solid #dbeafe;
+  }
+  .badge {
+    display: inline-block;
+    background: #fff;
+    border: 1px solid #bfdbfe;
+    color: #1e40af;
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 10px;
+    font-weight: 700;
+    margin-right: 6px;
+  }
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 11.5px;
+  }
+  .full-table { font-size: 9.5px; }
+  .data-table thead { display: table-header-group; }
+  .data-table tr { break-inside: avoid; page-break-inside: avoid; }
+  .data-table th {
+    background: #f1f5f9;
+    color: #0f172a;
+    font-weight: 700;
+    padding: 6px 5px;
+    border: 1px solid #cbd5e1;
+    text-align: center;
+  }
+  .data-table td {
+    padding: 5px 6px;
+    border: 1px solid #cbd5e1;
+    vertical-align: middle;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+  }
+  .data-table tbody tr:nth-child(even) { background: #f8fafc; }
+  .c-center { text-align: center; }
+  .c-right { text-align: right; }
+  .c-bold { font-weight: 700; color: #0f172a; }
+  .c-num { font-weight: 600; direction: ltr; unicode-bidi: embed; }
+  .c-notes { font-size: 10.5px; color: #475569; }
+  .grand-summary {
+    margin-top: 14px;
+    background: #fef3c7;
+    border: 2px solid #d97706;
+    border-radius: 8px;
+    padding: 10px 14px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #78350f;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  @media print {
+    body { padding: 0; }
+    .no-print { display: none !important; }
+  }
+</style>
+</head>
+<body>
+  <div class="no-print">
+    <div>
+      <strong>معاينة الطباعة والحفظ كملف محمول</strong>
+      <div style="font-size:11px;opacity:0.85;">من نافذة الطباعة اختر الطابعة أو اختر حفظ كملف PDF</div>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn-print" onclick="window.print()">🖨️ طباعة / حفظ PDF</button>
+      <button class="btn-close" onclick="window.close()">إغلاق</button>
+    </div>
+  </div>
+
+  <div class="doc-header">
+    <div class="doc-title-row">
+      <div class="doc-brand">✝️ خدمة الأنبا كاراس — متابعة المشاريع</div>
+      <div class="doc-subtitle">${isServantsCompact ? 'كشف تنفيذ مختصر للخدام' : 'كشف الزيارة الشامل'}</div>
+    </div>
+    <div class="doc-meta">
+      <span><strong>الزيارة:</strong> ${escapeHtmlForPrint(visitData.location || 'بدون اسم')}</span>
+      <span><strong>التاريخ:</strong> ${escapeHtmlForPrint(visitData.date || '—')}</span>
+      <span><strong>النطاق:</strong> ${escapeHtmlForPrint(scopeLabel)}</span>
+      <span><strong>إجمالي الحالات:</strong> ${escapeHtmlForPrint(formatNumber(grandTotals.projects))} حالة</span>
+    </div>
+  </div>
+
+  ${bodySectionsHtml}
+
+  <div class="grand-summary">
+    <span>الإجمالي العام (${escapeHtmlForPrint(formatNumber(grandTotals.projects))} مشروع${grandTotals.cancelled > 0 ? ` + ${escapeHtmlForPrint(formatNumber(grandTotals.cancelled))} ملغي` : ''})</span>
+    <span>إجمالي قيمة المشاريع: ${escapeHtmlForPrint(formatNumber(grandTotals.approvedValue))} ج.م</span>
+    <span>إجمالي الأقساط الشهرية: ${escapeHtmlForPrint(formatNumber(grandTotals.approvedInstallments))} ج.م</span>
+    ${!isServantsCompact ? `<span>المنفذ الفعلي: ${escapeHtmlForPrint(formatNumber(grandTotals.executedValue))} ج.م (قسط: ${escapeHtmlForPrint(formatNumber(grandTotals.executedInstallments))} ج.م)</span>` : ''}
+  </div>
+</body>
+</html>`;
+
+      const win = window.open('', '_blank', 'width=960,height=720');
+      if (win) {
+        win.document.open();
+        win.document.write(htmlDoc);
+        win.document.close();
+        win.focus();
+        setTimeout(() => { try { win.print(); } catch (e) {} }, 350);
+      } else {
+        // Fallback if popup is blocked: hidden iframe print
+        const iframe = document.createElement('iframe');
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        document.body.appendChild(iframe);
+        const doc = iframe.contentWindow.document;
+        doc.open();
+        doc.write(htmlDoc);
+        doc.close();
+        setTimeout(() => {
+          try {
+            iframe.contentWindow.focus();
+            iframe.contentWindow.print();
+          } finally {
+            setTimeout(() => { try { document.body.removeChild(iframe); } catch (e) {} }, 1500);
+          }
+        }, 350);
+      }
+    };
+
+    // --- EXCEL EXPORT FUNCTION ---
+    const handleExportExcel = (visitData, options = { scope: 'full', targetRegion: '', targetChurchId: '', targetChurchObj: null, includeCancelled: false, template: 'servants' }) => {
         if (typeof XLSX === 'undefined') {
           alert('مكتبة الإكسيل غير متوفرة.');
           return;
         }
         
-        const { scope, targetRegion, targetChurchId, targetChurchObj, includeCancelled = false } = options;
+        const { scope, targetRegion, targetChurchObj, template = 'servants' } = options;
+        const { churchesData, grandTotals } = collectVisitExportData(visitData, options);
+
+        if (churchesData.length === 0) {
+          alert('لا توجد بيانات للتصدير.');
+          return;
+        }
+
+        if (template === 'servants') {
+          const aoa = [];
+          aoa.push([`خدمة الأنبا كاراس — كشف تنفيذ مختصر للخدام`, `الزيارة: ${visitData.location || 'بدون اسم'}`, `التاريخ: ${visitData.date || ''}`, '', '', '']);
+          aoa.push(['', '', '', '', '', '']);
+
+          const rowMeta = []; // track style type per row index
+          rowMeta[0] = 'title';
+          rowMeta[1] = 'spacer';
+
+          churchesData.forEach((chEntry) => {
+            const ch = chEntry.church;
+            const chLabel = `⛪ ${ch.churchName || 'كنيسة'}${ch.villageName ? ` — قرية ${ch.villageName}` : ''}${ch.regionName ? ` (${ch.regionName})` : ''}`;
+            chEntry.groups.forEach((grp) => {
+              const groupIdx = aoa.length;
+              aoa.push([chLabel, `👥 الخدام: ${grp.servantsNames || 'غير محدد'}`, `الحالات: ${grp.rows.length}`, '', '', '']);
+              rowMeta[groupIdx] = 'section';
+
+              const hdrIdx = aoa.length;
+              aoa.push(['م', 'اسم الحالة', 'نوع المشروع', 'قيمة المشروع (ج.م)', 'القسط الشهري (ج.م)', 'ملاحظات']);
+              rowMeta[hdrIdx] = 'header';
+
+              grp.rows.forEach((r, rIdx) => {
+                const idx = aoa.length;
+                aoa.push([r.serial, r.name, r.projectType, r.projectVal, r.instVal, r.fullNotes]);
+                rowMeta[idx] = rIdx % 2 === 0 ? 'even' : 'odd';
+              });
+
+              const spIdx = aoa.length;
+              aoa.push(['', '', '', '', '', '']);
+              rowMeta[spIdx] = 'spacer';
+            });
+          });
+
+          const totalIdx = aoa.length;
+          aoa.push(['الإجمالي العام', `${grandTotals.projects} مشروع`, '', grandTotals.approvedValue, grandTotals.approvedInstallments, '']);
+          rowMeta[totalIdx] = 'summary';
+
+          const ws = XLSX.utils.aoa_to_sheet(aoa);
+          const stylesMap = {
+            title: { fill: { fgColor: { rgb: "002F6C" } }, font: { color: { rgb: "FFFFFF" }, bold: true, sz: 13 }, alignment: { horizontal: "right", vertical: "center" } },
+            section: { fill: { fgColor: { rgb: "DBEAFE" } }, font: { color: { rgb: "1E3A8A" }, bold: true, sz: 11 }, alignment: { horizontal: "right", vertical: "center" } },
+            header: { fill: { fgColor: { rgb: "1E3A8A" } }, font: { color: { rgb: "FFFFFF" }, bold: true, sz: 11 }, alignment: { horizontal: "center", vertical: "center" }, border: { top: { style: 'thin', color: { rgb: "000000" } }, bottom: { style: 'thin', color: { rgb: "000000" } }, left: { style: 'thin', color: { rgb: "000000" } }, right: { style: 'thin', color: { rgb: "000000" } } } },
+            even: { fill: { fgColor: { rgb: "FFFFFF" } }, font: { sz: 11 }, border: { top: { style: 'thin', color: { rgb: "CBD5E1" } }, bottom: { style: 'thin', color: { rgb: "CBD5E1" } }, left: { style: 'thin', color: { rgb: "CBD5E1" } }, right: { style: 'thin', color: { rgb: "CBD5E1" } } } },
+            odd: { fill: { fgColor: { rgb: "F8FAFC" } }, font: { sz: 11 }, border: { top: { style: 'thin', color: { rgb: "CBD5E1" } }, bottom: { style: 'thin', color: { rgb: "CBD5E1" } }, left: { style: 'thin', color: { rgb: "CBD5E1" } }, right: { style: 'thin', color: { rgb: "CBD5E1" } } } },
+            spacer: { fill: { fgColor: { rgb: "FFFFFF" } }, font: { sz: 10 } },
+            summary: { fill: { fgColor: { rgb: "FEF3C7" } }, font: { bold: true, sz: 12, color: { rgb: "000000" } }, border: { top: { style: 'thin', color: { rgb: "000000" } }, bottom: { style: 'double', color: { rgb: "000000" } }, left: { style: 'thin', color: { rgb: "CBD5E1" } }, right: { style: 'thin', color: { rgb: "CBD5E1" } } } }
+          };
+
+          const range = XLSX.utils.decode_range(ws['!ref']);
+          for (let R = range.s.r; R <= range.e.r; ++R) {
+            const kind = rowMeta[R] || 'even';
+            for (let C = range.s.c; C <= range.e.c; ++C) {
+              const cellRef = XLSX.utils.encode_cell({ r: R, c: C });
+              if (!ws[cellRef]) ws[cellRef] = { t: 's', v: '' };
+              const st = JSON.parse(JSON.stringify(stylesMap[kind]));
+              if (kind === 'even' || kind === 'odd' || kind === 'summary') {
+                st.alignment = { horizontal: (C === 1 || C === 2 || C === 5) ? "right" : "center", vertical: "center" };
+              }
+              ws[cellRef].s = st;
+            }
+          }
+
+          ws['!cols'] = [
+            { wch: 10 },
+            { wch: 28 },
+            { wch: 24 },
+            { wch: 18 },
+            { wch: 18 },
+            { wch: 32 }
+          ];
+          ws['!views'] = [{ RTL: true }];
+          const wb = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(wb, ws, 'كشف الخدام');
+          const locationSafe = visitData.location ? visitData.location.replace(/\s+/g, '_') : 'بدون_اسم';
+          let filename = `كشف_خدام_${locationSafe}`;
+          if (scope === 'region' && targetRegion) filename += `_منطقة_${targetRegion.replace(/\s+/g, '_')}`;
+          else if (scope === 'church' && targetChurchObj) filename += `_كنيسة_${targetChurchObj.churchName.replace(/\s+/g, '_')}`;
+          filename += `_${visitData.date}.xlsx`;
+          XLSX.writeFile(wb, filename, { cellStyles: true });
+          return;
+        }
 
         const aoa = [];
         const headers = [
@@ -1152,104 +1741,49 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             'قيمة المشروع (مبدئي)', 'القيمة المنفذة فعلياً', 'قيمة القسط (مبدئي)', 'القسط المنفذ',
             'تاريخ التنفيذ', 'ملاحظات'
         ];
-        
         aoa.push(headers);
-        
-        let grandTotalProjects = 0;
-        let grandTotalCancelled = 0;
-        let grandTotalApprovedValue = 0;
-        let grandTotalExecutedValue = 0;
-        let grandTotalApprovedInstallments = 0;
-        let grandTotalExecutedInstallments = 0;
-        
-        let targetChurches = visitData.churches || [];
-        if (scope === 'region') {
-            targetChurches = targetChurches.filter(ch => ch.regionName === targetRegion);
-        } else if (scope === 'church') {
-            targetChurches = targetChurches.filter(ch => ch.id === targetChurchId);
-        }
 
-        targetChurches.forEach((churchLoc, index) => {
-          let churchSerial = 1;
-          let churchHasCases = false;
-          (churchLoc.servantsGroups || []).forEach(sg => {
-            (sg.cases || []).forEach(c => {
-              if (c.status === 'cancelled' && !includeCancelled) {
-                return;
-              }
-              churchHasCases = true;
-              const isExec = c.status === 'executed';
-              const statusLabel = STATUS_CONFIG[c.status || 'initial']?.label || 'موافقة مبدئية';
-              const projectVal = parseArabicNumeric(c.projectValue) || 0;
-              const execVal = isExec && c.executedProjectValue ? parseArabicNumeric(c.executedProjectValue) : (isExec ? projectVal : '');
-              const instVal = parseArabicNumeric(c.installmentAmount) || 0;
-              const execInstVal = isExec && c.executedInstallmentAmount ? parseArabicNumeric(c.executedInstallmentAmount) : (isExec ? instVal : '');
-              const execType = isExec ? (c.executedProjectType || c.projectType) : '';
-              const execDate = isExec ? (c.executionDate || '') : '';
-              let fullNotes = c.notes || '';
-              if (c.executionNotes) {
-                fullNotes = fullNotes ? `${fullNotes} | ملاحظات التنفيذ: ${c.executionNotes}` : `ملاحظات التنفيذ: ${c.executionNotes}`;
-              }
-
+        churchesData.forEach((chEntry, index) => {
+          const churchLoc = chEntry.church;
+          chEntry.groups.forEach(grp => {
+            grp.rows.forEach(r => {
               aoa.push([
-                churchSerial,
+                r.serial,
                 visitData.location,
                 visitData.date,
                 churchLoc.regionName,
                 churchLoc.villageName,
                 churchLoc.churchName,
-                sg.servantsNames,
-                c.name,
-                statusLabel,
-                c.projectType,
-                execType,
-                projectVal,
-                execVal,
-                instVal,
-                execInstVal,
-                execDate,
-                fullNotes
+                grp.servantsNames,
+                r.name,
+                r.statusLabel,
+                r.projectType,
+                r.execType,
+                r.projectVal,
+                r.execVal,
+                r.instVal,
+                r.execInstVal,
+                r.execDate,
+                r.fullNotes
               ]);
-              
-              churchSerial++;
-              if (c.status === 'cancelled') {
-                grandTotalCancelled++;
-              } else {
-                grandTotalProjects++;
-                grandTotalApprovedValue += projectVal;
-                if (isExec && typeof execVal === 'number') grandTotalExecutedValue += execVal;
-                grandTotalApprovedInstallments += instVal;
-                if (isExec && typeof execInstVal === 'number') grandTotalExecutedInstallments += execInstVal;
-              }
             });
           });
-          // Add a divider row if it's not the last church and this church had cases
-          if (index < targetChurches.length - 1 && churchHasCases) {
-              aoa.push(new Array(headers.length).fill('')); // separator
+          if (index < churchesData.length - 1) {
+              aoa.push(new Array(headers.length).fill(''));
           }
         });
-
-        if (aoa.length === 1) { // Only headers
-          alert('لا توجد بيانات للتصدير.');
-          return;
-        }
-
-        // Trim trailing empty separator rows if the last church had no exported cases
-        while (aoa.length > 1 && aoa[aoa.length - 1].every(v => v === '')) {
-          aoa.pop();
-        }
 
         // Final Summary Row
         aoa.push([
           'الإجمالي',
           '', '', '', '', '', '', '', '', '',
-          grandTotalCancelled > 0
-            ? `${grandTotalProjects} مشروع (+ ${grandTotalCancelled} ملغي)`
-            : `${grandTotalProjects} مشروع`,
-          grandTotalApprovedValue,
-          grandTotalExecutedValue,
-          grandTotalApprovedInstallments,
-          grandTotalExecutedInstallments,
+          grandTotals.cancelled > 0
+            ? `${grandTotals.projects} مشروع (+ ${grandTotals.cancelled} ملغي)`
+            : `${grandTotals.projects} مشروع`,
+          grandTotals.approvedValue,
+          grandTotals.executedValue,
+          grandTotals.approvedInstallments,
+          grandTotals.executedInstallments,
           '', ''
         ]);
 
@@ -2254,13 +2788,42 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
 
       const [mode, setMode] = useState(() => (availableTargetChurches.length > 0 ? 'existing' : 'new_church'));
       const [targetChurchId, setTargetChurchId] = useState(() => availableTargetChurches[0]?.id || '');
-      const [targetGroupId, setTargetGroupId] = useState(() => availableTargetChurches[0]?.servantsGroups?.[0]?.id || '');
+      const [servantMode, setServantMode] = useState('keep_original'); // 'keep_original' | 'visit_group' | 'new_group'
+      const [targetGroupId, setTargetGroupId] = useState('');
       const [newServantsNames, setNewServantsNames] = useState('');
 
       const [newChurchName, setNewChurchName] = useState('');
       const [newRegionName, setNewRegionName] = useState(() => selectedItems[0]?.regionName || '');
       const [newVillageName, setNewVillageName] = useState('');
-      const [newChurchServants, setNewChurchServants] = useState('');
+
+      const allVisitGroups = React.useMemo(() => {
+        const list = [];
+        (visit?.churches || []).forEach(ch => {
+          (ch.servantsGroups || []).forEach((sg, idx) => {
+            const cleanName = (sg.servantsNames || '').trim();
+            list.push({
+              id: sg.id,
+              churchId: ch.id,
+              churchName: ch.churchName || 'كنيسة',
+              regionName: ch.regionName || '',
+              servantsNames: cleanName,
+              casesCount: (sg.cases || []).length,
+              label: `${cleanName ? `خدام: ${cleanName}` : `مجموعة بدون اسم (${formatNumber(idx + 1)})`} — ${ch.churchName || 'كنيسة'} (${formatNumber((sg.cases || []).length)} حالة)`
+            });
+          });
+        });
+        return list.sort((a, b) => {
+          const aIsTarget = mode === 'existing' && a.churchId === targetChurchId ? 0 : 1;
+          const bIsTarget = mode === 'existing' && b.churchId === targetChurchId ? 0 : 1;
+          if (aIsTarget !== bIsTarget) return aIsTarget - bIsTarget;
+          return a.label.localeCompare(b.label, 'ar');
+        });
+      }, [visit, mode, targetChurchId]);
+
+      const originalServantPreview = React.useMemo(() => {
+        const names = Array.from(new Set(selectedItems.map(i => (i.servantsNames || '').trim() || 'بدون اسم خادم')));
+        return names.join(' ، ');
+      }, [selectedItems]);
 
       React.useEffect(() => {
         if (mode === 'existing') {
@@ -2268,20 +2831,21 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           if (!valid) {
             const first = availableTargetChurches[0];
             setTargetChurchId(first?.id || '');
-            setTargetGroupId(first?.servantsGroups?.[0]?.id || '');
           }
         }
       }, [availableTargetChurches, mode, targetChurchId]);
 
-      const selectedTargetChurch = React.useMemo(
-        () => (visit?.churches || []).find(ch => ch.id === targetChurchId) || null,
-        [visit, targetChurchId]
-      );
+      React.useEffect(() => {
+        if (servantMode === 'visit_group' && allVisitGroups.length > 0) {
+          const exists = allVisitGroups.some(g => g.id === targetGroupId);
+          if (!exists) {
+            setTargetGroupId(allVisitGroups[0].id);
+          }
+        }
+      }, [servantMode, allVisitGroups, targetGroupId]);
 
       const handleChangeTargetChurch = (chId) => {
         setTargetChurchId(chId);
-        const ch = (visit?.churches || []).find(c => c.id === chId);
-        setTargetGroupId(ch?.servantsGroups?.[0]?.id || '');
       };
 
       const toggleCaseSelection = (caseId) => {
@@ -2324,8 +2888,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           targetConfig = {
             mode: 'existing',
             targetChurchId,
-            targetGroupId,
-            newServantsNames
+            servantMode,
+            targetGroupId: servantMode === 'visit_group' ? targetGroupId : '',
+            newServantsNames: servantMode === 'new_group' ? newServantsNames.trim() : ''
           };
         } else {
           if (!newChurchName.trim()) {
@@ -2337,7 +2902,9 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
             churchName: newChurchName.trim(),
             regionName: newRegionName.trim(),
             villageName: newVillageName.trim(),
-            servantsNames: newChurchServants.trim()
+            servantMode,
+            targetGroupId: servantMode === 'visit_group' ? targetGroupId : '',
+            newServantsNames: servantMode === 'new_group' ? newServantsNames.trim() : ''
           };
         }
 
@@ -2513,37 +3080,6 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                         ))}
                       </select>
                     </div>
-
-                    {selectedTargetChurch && (selectedTargetChurch.servantsGroups || []).length > 0 && (
-                      <div>
-                        <label className="block text-xs font-bold text-gray-700 mb-1.5">مجموعة الخدام داخل الكنيسة</label>
-                        <select
-                          value={targetGroupId}
-                          onChange={e => setTargetGroupId(e.target.value)}
-                          className="w-full rounded-xl border border-gray-300 bg-white p-2 text-xs font-medium text-gray-800 outline-none focus:border-[#002f6c]"
-                        >
-                          {(selectedTargetChurch.servantsGroups || []).map((sg, idx) => (
-                            <option key={sg.id} value={sg.id}>
-                              {sg.servantsNames ? `خدام: ${sg.servantsNames}` : `المجموعة ${formatNumber(idx + 1)}`} ({formatNumber((sg.cases || []).length)} حالة)
-                            </option>
-                          ))}
-                          <option value="__new__">➕ إنشاء مجموعة خدام جديدة داخل هذه الكنيسة</option>
-                        </select>
-                      </div>
-                    )}
-
-                    {(targetGroupId === '__new__' || (selectedTargetChurch && (selectedTargetChurch.servantsGroups || []).length === 0)) && (
-                      <div>
-                        <label className="block text-xs font-bold text-gray-700 mb-1">أسماء الخدام للمجموعة الجديدة (اختياري)</label>
-                        <input
-                          type="text"
-                          value={newServantsNames}
-                          onChange={e => setNewServantsNames(e.target.value)}
-                          placeholder="مثال: أ. مينا، أ. مارينا..."
-                          className="w-full rounded-xl border border-gray-300 bg-white p-2 text-xs outline-none focus:border-[#002f6c]"
-                        />
-                      </div>
-                    )}
                   </div>
                 )}
 
@@ -2581,18 +3117,84 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                         />
                       </div>
                     </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-700 mb-1">أسماء الخدام (اختياري)</label>
-                      <input
-                        type="text"
-                        value={newChurchServants}
-                        onChange={e => setNewChurchServants(e.target.value)}
-                        placeholder="أسماء خدام الكنيسة الجديدة..."
-                        className="w-full rounded-xl border border-gray-300 bg-white p-2 text-xs outline-none focus:border-[#002f6c]"
-                      />
-                    </div>
                   </div>
                 )}
+
+                {/* Servants Group Assignment (Default: Keep Original Servant, or Pick from All Visit Groups, or Type New) */}
+                <div className="space-y-2.5 bg-amber-50/50 border border-amber-200 rounded-xl p-3.5">
+                  <label className="block text-xs font-bold text-amber-950">
+                    مجموعة الخدام المسؤولة في الكنيسة المستهدفة:
+                  </label>
+                  <div className="space-y-2 text-xs">
+                    <label className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-colors ${servantMode === 'keep_original' ? 'bg-white border-[#002f6c] ring-1 ring-[#002f6c]/20' : 'bg-white/60 border-gray-200 hover:bg-white'}`}>
+                      <input
+                        type="radio"
+                        name="transferServantMode"
+                        checked={servantMode === 'keep_original'}
+                        onChange={() => setServantMode('keep_original')}
+                        className="mt-0.5 text-[#002f6c]"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-bold text-gray-900">الاحتفاظ بنفس اسم الخادم الأصلي (افتراضي)</div>
+                        <div className="text-[11px] text-indigo-800 mt-0.5 truncate">
+                          الخادم: {originalServantPreview || 'بدون اسم خادم'}
+                        </div>
+                      </div>
+                    </label>
+
+                    {allVisitGroups.length > 0 && (
+                      <label className={`flex flex-col gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${servantMode === 'visit_group' ? 'bg-white border-[#002f6c] ring-1 ring-[#002f6c]/20' : 'bg-white/60 border-gray-200 hover:bg-white'}`}>
+                        <div className="flex items-center gap-2.5">
+                          <input
+                            type="radio"
+                            name="transferServantMode"
+                            checked={servantMode === 'visit_group'}
+                            onChange={() => setServantMode('visit_group')}
+                            className="text-[#002f6c]"
+                          />
+                          <span className="font-bold text-gray-900">
+                            تغيير المجموعة (اختيار من جميع مجاميع النزلة: {formatNumber(allVisitGroups.length)})
+                          </span>
+                        </div>
+                        {servantMode === 'visit_group' && (
+                          <select
+                            value={targetGroupId}
+                            onChange={e => setTargetGroupId(e.target.value)}
+                            className="w-full rounded-lg border border-gray-300 bg-white p-2 text-xs font-medium text-gray-900 outline-none focus:border-[#002f6c]"
+                          >
+                            {allVisitGroups.map(g => (
+                              <option key={g.id} value={g.id}>
+                                {mode === 'existing' && g.churchId === targetChurchId ? `★ [في الكنيسة المستهدفة] ${g.label}` : g.label}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </label>
+                    )}
+
+                    <label className={`flex flex-col gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${servantMode === 'new_group' ? 'bg-white border-[#002f6c] ring-1 ring-[#002f6c]/20' : 'bg-white/60 border-gray-200 hover:bg-white'}`}>
+                      <div className="flex items-center gap-2.5">
+                        <input
+                          type="radio"
+                          name="transferServantMode"
+                          checked={servantMode === 'new_group'}
+                          onChange={() => setServantMode('new_group')}
+                          className="text-[#002f6c]"
+                        />
+                        <span className="font-bold text-gray-900">كتابة اسم خادم / مجموعة جديدة</span>
+                      </div>
+                      {servantMode === 'new_group' && (
+                        <input
+                          type="text"
+                          value={newServantsNames}
+                          onChange={e => setNewServantsNames(e.target.value)}
+                          placeholder="مثال: أ. مينا، أ. مارينا..."
+                          className="w-full rounded-lg border border-gray-300 bg-white p-2 text-xs outline-none focus:border-[#002f6c]"
+                        />
+                      )}
+                    </label>
+                  </div>
+                </div>
               </div>
 
               <div className="p-4 bg-gray-50 border-t border-gray-100 flex justify-end gap-2 shrink-0">
@@ -15604,6 +16206,7 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
 // ================================================================
             function ExportModal({ visit, onClose }) {
       const [scope, setScope] = useState('full');
+      const [template, setTemplate] = useState('servants');
       const [selectedRegion, setSelectedRegion] = useState('');
       const [selectedChurchId, setSelectedChurchId] = useState('');
       const [includeCancelled, setIncludeCancelled] = useState(false);
@@ -15622,27 +16225,54 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
          if (scope === 'church' && !selectedChurchId && churchOptions.length > 0) setSelectedChurchId(churchOptions[0].id);
       }, [scope]);
 
-      const handleExport = () => {
+      const handleExport = (format = 'excel') => {
          const churchData = churchOptions.find(c => c.id === selectedChurchId);
-         handleExportExcel(visit, { 
-             scope, 
+         const opts = {
+             scope,
+             template,
              targetRegion: scope === 'region' ? selectedRegion : '',
              targetChurchId: scope === 'church' ? selectedChurchId : '',
              targetChurchObj: churchData,
              includeCancelled
-         });
+         };
+         if (format === 'pdf') {
+             handleExportPdfPrint(visit, opts);
+         } else {
+             handleExportExcel(visit, opts);
+         }
          onClose();
       };
 
       return (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-fade-in">
-           <div className="bg-white rounded-xl shadow-2xl w-full max-w-md overflow-hidden" onClick={e => e.stopPropagation()}>
-              <div className="bg-[#002f6c] p-4 text-white flex justify-between items-center">
-                 <h3 className="font-bold text-lg flex items-center gap-2"><Download size={20} className="text-[#d4af37]" /> تصدير الإكسيل</h3>
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-fade-in">
+           <div className="bg-white rounded-xl shadow-2xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+              <div className="bg-[#002f6c] p-4 text-white flex justify-between items-center shrink-0">
+                 <h3 className="font-bold text-lg flex items-center gap-2"><Download size={20} className="text-[#d4af37]" /> تصدير وطباعة الكشوف</h3>
                  <button onClick={onClose} className="text-white/80 hover:text-white transition-colors"><X size={24} /></button>
               </div>
-              <div className="p-5">
-                 <p className="text-gray-600 mb-4 text-sm">اختر نطاق البيانات الذي ترغب في تصديره لزيارة <strong className="text-[#002f6c]">{visit.location || 'بدون اسم'}</strong>:</p>
+              <div className="p-4 sm:p-5 overflow-y-auto flex-1">
+                 <p className="text-gray-600 mb-3 text-sm">اختر شكل الكشف ونطاق البيانات لزيارة <strong className="text-[#002f6c]">{visit.location || 'بدون اسم'}</strong>:</p>
+
+                 {/* Template Selector */}
+                 <div className="mb-4 bg-blue-50/50 border border-blue-200 rounded-xl p-3 space-y-2">
+                    <div className="text-xs font-bold text-[#002f6c]">شكل الكشف والأعمدة:</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                       <label className={`flex flex-col gap-0.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${template === 'servants' ? 'border-[#002f6c] bg-white ring-2 ring-[#002f6c]/15' : 'border-gray-200 bg-white/60 hover:bg-white'}`}>
+                          <div className="flex items-center gap-2">
+                             <input type="radio" name="exportTemplate" value="servants" checked={template === 'servants'} onChange={() => setTemplate('servants')} className="text-[#002f6c]" />
+                             <span className="font-bold text-xs text-gray-900">كشف مختصر للخدام</span>
+                          </div>
+                          <span className="text-[10px] text-gray-500 mr-5">الكنيسة والخادم في العنوان بالأعلى و٦ أعمدة واضحة بدون أعمدة فارغة</span>
+                       </label>
+                       <label className={`flex flex-col gap-0.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${template === 'full' ? 'border-[#002f6c] bg-white ring-2 ring-[#002f6c]/15' : 'border-gray-200 bg-white/60 hover:bg-white'}`}>
+                          <div className="flex items-center gap-2">
+                             <input type="radio" name="exportTemplate" value="full" checked={template === 'full'} onChange={() => setTemplate('full')} className="text-[#002f6c]" />
+                             <span className="font-bold text-xs text-gray-900">كشف شامل (بعد التنفيذ)</span>
+                          </div>
+                          <span className="text-[10px] text-gray-500 mr-5">يشمل بيانات المبدئي والمنفذ الفعلي وتاريخ التنفيذ</span>
+                       </label>
+                    </div>
+                 </div>
                  
                  <div className="space-y-3 mb-6">
                     <label className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${scope === 'full' ? 'border-[#002f6c] bg-blue-50/50' : 'border-gray-200 hover:bg-gray-50'}`}>
@@ -15693,10 +16323,21 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
                     </div>
                  </label>
 
-                 <div className="flex gap-3 justify-end pt-2 border-t border-gray-100">
-                    <button onClick={onClose} className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-md font-medium transition-colors">إلغاء</button>
-                    <button onClick={handleExport} disabled={ (scope === 'region' && !selectedRegion) || (scope === 'church' && !selectedChurchId) } className="px-6 py-2 bg-[#d4af37] text-white hover:bg-[#c49b27] rounded-md font-medium shadow transition-colors disabled:opacity-50 flex items-center gap-2">
-                       <Download size={18} /> بدء التصدير
+                 <div className="flex flex-wrap gap-2 justify-end pt-3 border-t border-gray-100">
+                    <button onClick={onClose} className="px-4 py-2 text-xs sm:text-sm text-gray-600 hover:bg-gray-100 rounded-lg font-medium transition-colors">إلغاء</button>
+                    <button
+                      onClick={() => handleExport('excel')}
+                      disabled={(scope === 'region' && !selectedRegion) || (scope === 'church' && !selectedChurchId)}
+                      className="px-4 py-2 bg-emerald-700 text-white hover:bg-emerald-800 rounded-lg text-xs sm:text-sm font-bold shadow transition-colors disabled:opacity-50 flex items-center gap-1.5"
+                    >
+                       <Download size={16} /> <span>تصدير إكسيل</span>
+                    </button>
+                    <button
+                      onClick={() => handleExport('pdf')}
+                      disabled={(scope === 'region' && !selectedRegion) || (scope === 'church' && !selectedChurchId)}
+                      className="px-4 py-2 bg-[#002f6c] text-white hover:bg-[#001f4c] rounded-lg text-xs sm:text-sm font-bold shadow transition-colors disabled:opacity-50 flex items-center gap-1.5"
+                    >
+                       <Printer size={16} /> <span>طباعة / حفظ ملف محمول</span>
                     </button>
                  </div>
               </div>
@@ -21128,7 +21769,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796800456126";
+      const CLIENT_BUILD_ID = "1796801370102";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
