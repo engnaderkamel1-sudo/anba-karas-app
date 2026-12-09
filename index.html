@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796803680114" />
+  <meta name="app-build-id" content="1796804171385" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -335,6 +335,16 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       };
     };
 
+    const normalizeChurchKey = (rawChurchName) => {
+      const norm = normalizeArabicText(rawChurchName || '');
+      if (!norm) return '';
+      return norm
+        .replace(/^(?:الكنيسه|كنيسه)\s+/g, '')
+        .replace(/[،,/\\\-_]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    };
+
     /**
      * Transfer one or more cases within the same visit to either an existing church
      * or a newly created church inside that visit. Preserves all case fields and payments.
@@ -509,6 +519,95 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       if ((prevVisit.location || '') !== (nextVisit.location || '')) return `تعديل اسم الزيارة إلى (${nextVisit.location || ''})`;
       if ((prevVisit.date || '') !== (nextVisit.date || '')) return 'تعديل تاريخ الزيارة';
       return 'تعديل بيانات الزيارة';
+    };
+
+    /**
+     * Unified financial & arrears calculation for an executed case.
+     * Shared across InstallmentsPage and AnalyticsPage to ensure 100% identical totals.
+     */
+    const computeExecutedCaseFinancials = (c, visitDate = '') => {
+      const parseNum = (val) => {
+        if (typeof parseArabicNumeric === 'function') return parseArabicNumeric(val) || 0;
+        return parseFloat(val) || 0;
+      };
+      const totalAmt = parseNum(c?.executedProjectValue || c?.projectValue);
+      const monthlyAmt = parseNum(c?.executedInstallmentAmount || c?.installmentAmount);
+      const totalMonths = monthlyAmt > 0 ? Math.ceil(totalAmt / monthlyAmt) : 0;
+      const payments = Array.isArray(c?.payments) ? c.payments : [];
+      const totalPaid = payments.reduce((sum, p) => sum + parseNum(p?.amount), 0);
+      const rawRemaining = Math.max(0, totalAmt - totalPaid);
+
+      const isExempted = !!(c?.isExempted);
+      const exemptionReason = c?.exemptionReason || '';
+      const exemptionNotes = c?.exemptionNotes || '';
+      const exemptedAt = c?.exemptedAt || '';
+      const exemptedAmount = isExempted
+        ? (c?.exemptedAmount !== undefined ? parseNum(c.exemptedAmount) : rawRemaining)
+        : 0;
+      const remainingAmt = isExempted ? 0 : rawRemaining;
+      const isCompleted = !isExempted && remainingAmt <= 0 && totalAmt > 0;
+
+      let expectedDueAmount = 0;
+      let dueInstallmentsCount = 0;
+      let overdueAmount = 0;
+      let overdueCount = 0;
+      let isOverdue = false;
+
+      if (!isExempted && !isCompleted && totalAmt > 0 && monthlyAmt > 0) {
+        const hasFirstDate = !!(c?.firstInstallmentDate);
+        const rawStart = c?.firstInstallmentDate || c?.executionDate || visitDate;
+        if (rawStart) {
+          const startDate = new Date(rawStart);
+          if (!isNaN(startDate.getTime())) {
+            const today = new Date();
+            for (let i = 1; i <= totalMonths; i++) {
+              const dueDate = new Date(startDate);
+              if (hasFirstDate) {
+                dueDate.setMonth(dueDate.getMonth() + (i - 1));
+              } else {
+                dueDate.setMonth(dueDate.getMonth() + i);
+              }
+              if (dueDate <= today) {
+                dueInstallmentsCount++;
+                const instAmt = (i === totalMonths && totalAmt % monthlyAmt !== 0)
+                  ? (totalAmt - (totalMonths - 1) * monthlyAmt)
+                  : monthlyAmt;
+                expectedDueAmount += instAmt;
+              } else {
+                break;
+              }
+            }
+            expectedDueAmount = Math.min(expectedDueAmount, totalAmt);
+
+            if (totalPaid < expectedDueAmount) {
+              overdueAmount = Math.min(remainingAmt, expectedDueAmount - totalPaid);
+              overdueCount = Math.ceil(overdueAmount / monthlyAmt);
+              isOverdue = overdueAmount > 0;
+            }
+          }
+        }
+      }
+
+      return {
+        totalAmt,
+        monthlyAmt,
+        totalMonths,
+        payments,
+        totalPaid,
+        remainingAmt,
+        isCompleted,
+        isExempted,
+        exemptionReason,
+        exemptionNotes,
+        exemptedAt,
+        exemptedAmount,
+        dueInstallmentsCount,
+        expectedDueAmount,
+        overdueAmount,
+        overdueCount,
+        isOverdue,
+        repaymentState: isExempted ? 'exempted' : (isCompleted ? 'completed' : (isOverdue ? 'overdue' : (totalPaid > 0 ? 'active' : 'unpaid')))
+      };
     };
 
     const StatusBadge = ({ status = 'initial', className = '', onClick = null }) => {
@@ -12230,66 +12329,9 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
         setProjectDictionary(buildEffectiveProjectDictionary(allVisits));
       }, [allVisits]);
 
-      // Helper to compute case stats
+      // Helper to compute case stats (delegates to shared computeExecutedCaseFinancials)
       const extractCaseData = (c, v, ch, sg) => {
-        const totalAmt = parseFloat(c.executedProjectValue || c.projectValue) || 0;
-        const monthlyAmt = parseFloat(c.executedInstallmentAmount || c.installmentAmount) || 0;
-        const totalMonths = monthlyAmt > 0 ? Math.ceil(totalAmt / monthlyAmt) : 0;
-        const payments = c.payments || [];
-        const totalPaid = payments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-        const rawRemaining = Math.max(0, totalAmt - totalPaid);
-
-        // Exemption (إعفاء الحالة لوفاة أو مرض)
-        const isExempted = !!c.isExempted;
-        const exemptionReason = c.exemptionReason || '';
-        const exemptionNotes = c.exemptionNotes || '';
-        const exemptedAt = c.exemptedAt || '';
-        const exemptedAmount = isExempted
-          ? (c.exemptedAmount !== undefined ? parseFloat(c.exemptedAmount) : rawRemaining)
-          : 0;
-        const remainingAmt = isExempted ? 0 : rawRemaining;
-        const isCompleted = !isExempted && remainingAmt <= 0 && totalAmt > 0;
-
-        // Compute Due & Arrears (المتأخرات) - Excluded 100% if exempted
-        let expectedDueAmount = 0;
-        let dueInstallmentsCount = 0;
-        let overdueAmount = 0;
-        let overdueCount = 0;
-        let isOverdue = false;
-
-        if (!isExempted && !isCompleted && totalAmt > 0 && monthlyAmt > 0) {
-          const hasFirstDate = !!c.firstInstallmentDate;
-          const rawStart = c.firstInstallmentDate || c.executionDate || v.date;
-          if (rawStart) {
-            const startDate = new Date(rawStart);
-            const today = new Date();
-            for (let i = 1; i <= totalMonths; i++) {
-              const dueDate = new Date(startDate);
-              if (hasFirstDate) {
-                dueDate.setMonth(dueDate.getMonth() + (i - 1));
-              } else {
-                dueDate.setMonth(dueDate.getMonth() + i);
-              }
-              if (dueDate <= today) {
-                dueInstallmentsCount++;
-                const instAmt = (i === totalMonths && totalAmt % monthlyAmt !== 0)
-                  ? (totalAmt - (totalMonths - 1) * monthlyAmt)
-                  : monthlyAmt;
-                expectedDueAmount += instAmt;
-              } else {
-                break;
-              }
-            }
-            expectedDueAmount = Math.min(expectedDueAmount, totalAmt);
-
-            if (totalPaid < expectedDueAmount) {
-              overdueAmount = Math.min(remainingAmt, expectedDueAmount - totalPaid);
-              overdueCount = Math.ceil(overdueAmount / monthlyAmt);
-              isOverdue = overdueAmount > 0;
-            }
-          }
-        }
-
+        const fin = computeExecutedCaseFinancials(c, v?.date || '');
         return {
           visitId: v.id,
           visitDate: v.date,
@@ -12301,24 +12343,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
           groupId: sg.id,
           servantsNames: sg.servantsNames || '',
           caseObj: c,
-          totalAmt,
-          monthlyAmt,
-          totalMonths,
-          payments,
-          totalPaid,
-          remainingAmt,
-          isCompleted,
-          isExempted,
-          exemptionReason,
-          exemptionNotes,
-          exemptedAt,
-          exemptedAmount,
-          dueInstallmentsCount,
-          expectedDueAmount,
-          overdueAmount,
-          overdueCount,
-          isOverdue,
-          repaymentState: isExempted ? 'exempted' : (isCompleted ? 'completed' : (isOverdue ? 'overdue' : (totalPaid > 0 ? 'active' : 'unpaid')))
+          ...fin
         };
       };
 
@@ -15480,109 +15505,110 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
   const [selectedCategory, setSelectedCategory] = useState(null); // Drill-down into a specific project type
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Extract all executed cases across all visits
-  const allExecutedCases = useMemo(() => {
-    const list = [];
+  // Extract all executed cases and pending initial cases across all visits
+  const { allExecutedCases, pendingInitialCases } = useMemo(() => {
+    const executedList = [];
+    const initialList = [];
     activeVisits.forEach(v => {
       (v.churches || []).forEach(ch => {
+        const rawRegion = (ch.regionName || ch.region || '').trim();
+        const resolvedRegion = rawRegion
+          ? (typeof normalizeRegionName === 'function' ? normalizeRegionName(rawRegion) : rawRegion)
+          : '';
+        const resolvedChurch = (ch.churchName || ch.name || ch.villageName || ch.village || '').trim();
+        const churchKey = typeof normalizeChurchKey === 'function' ? normalizeChurchKey(resolvedChurch) : normalizeArabicText(resolvedChurch);
+        const resolvedVillage = (ch.villageName || ch.village || '').trim();
+
         (ch.servantsGroups || []).forEach(sg => {
+          const resolvedServants = (sg.servantsNames || sg.leader || '').trim();
           (sg.cases || []).forEach(c => {
             if (c.status === 'executed') {
-              const totalAmt = parseFloat(c.executedProjectValue || c.projectValue) || 0;
-              const payments = c.payments || [];
-              const totalPaid = payments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-              const monthlyAmt = parseFloat(c.executedInstallmentAmount || c.installmentAmount) || 0;
-              const isExempted = !!c.isExempted;
-              const exemptedAmount = isExempted ? (parseFloat(c.exemptedAmount) || Math.max(0, totalAmt - totalPaid)) : 0;
-              const remainingAmt = Math.max(0, totalAmt - totalPaid - exemptedAmount);
-              const isCompleted = !isExempted && remainingAmt <= 0 && totalAmt > 0;
-
-              // Overdue Calculation
-              let isOverdue = false;
-              let overdueCount = 0;
-              let overdueAmount = 0;
-              if (!isCompleted && !isExempted && totalAmt > 0) {
-                const startDateStr = c.executionDate || v.date;
-                if (startDateStr) {
-                  const [sY, sM] = startDateStr.split('-').map(Number);
-                  const now = new Date();
-                  const currentYear = now.getFullYear();
-                  const currentMonth = now.getMonth() + 1;
-                  const monthsElapsed = Math.max(0, (currentYear - sY) * 12 + (currentMonth - sM));
-                  const totalMonths = monthlyAmt > 0 ? Math.ceil(totalAmt / monthlyAmt) : 0;
-                  const expectedDueMonths = Math.min(monthsElapsed, totalMonths);
-                  const monthsPaid = monthlyAmt > 0 ? Math.floor(totalPaid / monthlyAmt) : 0;
-                  if (expectedDueMonths > monthsPaid) {
-                    overdueCount = expectedDueMonths - monthsPaid;
-                    isOverdue = true;
-                    overdueAmount = Math.min(remainingAmt, overdueCount * monthlyAmt);
-                  }
-                }
-              }
-
-              const rawRegion = (ch.regionName || ch.region || '').trim();
-              const resolvedRegion = rawRegion
-                ? (typeof normalizeRegionName === 'function' ? normalizeRegionName(rawRegion) : rawRegion)
-                : '';
-              const resolvedChurch = (ch.churchName || ch.name || ch.villageName || ch.village || '').trim();
-              const resolvedVillage = (ch.villageName || ch.village || '').trim();
-              const resolvedServants = (sg.servantsNames || sg.leader || '').trim();
-
-              list.push({
+              const fin = computeExecutedCaseFinancials(c, v.date);
+              executedList.push({
                 caseObj: c,
                 visitId: v.id,
                 visitDate: v.date,
                 visitLocation: v.location,
                 regionName: resolvedRegion,
                 churchName: resolvedChurch,
+                churchKey,
                 villageName: resolvedVillage,
                 groupLeader: resolvedServants,
-                totalAmt,
-                totalPaid,
-                monthlyAmt,
-                remainingAmt,
-                isCompleted,
-                isExempted,
-                exemptedAmount,
-                isOverdue,
-                overdueCount,
-                overdueAmount,
-                payments
+                ...fin
+              });
+            } else if ((c.status || 'initial') === 'initial') {
+              initialList.push({
+                caseObj: c,
+                regionName: resolvedRegion,
+                churchName: resolvedChurch,
+                churchKey
               });
             }
           });
         });
       });
     });
-    return list;
+    return { allExecutedCases: executedList, pendingInitialCases: initialList };
   }, [activeVisits]);
 
-  // Unique regions and churches
+  // Unique regions and normalized churches (merging spelling variations like hamzas or "كنيسة" prefix)
   const uniqueRegions = useMemo(() => {
     return Array.from(new Set(allExecutedCases.map(c => c.regionName).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ar'));
   }, [allExecutedCases]);
 
   const uniqueChurches = useMemo(() => {
-    return Array.from(new Set(allExecutedCases.filter(c => !filterRegion || c.regionName === filterRegion).map(c => c.churchName).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ar'));
+    const churchMap = new Map();
+    allExecutedCases
+      .filter(c => !filterRegion || c.regionName === filterRegion)
+      .forEach(c => {
+        if (!c.churchKey || !c.churchName) return;
+        if (!churchMap.has(c.churchKey)) {
+          churchMap.set(c.churchKey, { key: c.churchKey, labelCounts: new Map(), totalCount: 0 });
+        }
+        const entry = churchMap.get(c.churchKey);
+        entry.totalCount++;
+        entry.labelCounts.set(c.churchName, (entry.labelCounts.get(c.churchName) || 0) + 1);
+      });
+
+    return Array.from(churchMap.values())
+      .map(entry => {
+        // Pick the most frequent spelling as display label (tie-break: longer/cleaner spelling)
+        let bestLabel = '';
+        let bestCount = -1;
+        entry.labelCounts.forEach((cnt, lbl) => {
+          if (cnt > bestCount || (cnt === bestCount && lbl.length > bestLabel.length)) {
+            bestLabel = lbl;
+            bestCount = cnt;
+          }
+        });
+        return { key: entry.key, label: bestLabel, count: entry.totalCount };
+      })
+      .sort((a, b) => a.label.localeCompare(b.label, 'ar'));
   }, [allExecutedCases, filterRegion]);
+
+  const matchesActiveFilters = (item) => {
+    if (filterRegion && item.regionName !== filterRegion) return false;
+    if (filterChurch && item.churchKey !== filterChurch) return false;
+    if (searchTerm.trim()) {
+      const norm = normalizeArabicText(searchTerm);
+      const caseDisplayName = item.caseObj.caseName || item.caseObj.name || item.caseObj.beneficiaryName || '';
+      const nameMatch = normalizeArabicText(caseDisplayName).includes(norm);
+      const typeMatch = normalizeArabicText(item.caseObj.executedProjectType || item.caseObj.projectType || '').includes(norm);
+      const churchMatch = normalizeArabicText(item.churchName || '').includes(norm);
+      const regMatch = normalizeArabicText(item.regionName || '').includes(norm);
+      if (!nameMatch && !typeMatch && !churchMatch && !regMatch) return false;
+    }
+    return true;
+  };
 
   // Apply filters
   const filteredCases = useMemo(() => {
-    return allExecutedCases.filter(item => {
-      if (filterRegion && item.regionName !== filterRegion) return false;
-      if (filterChurch && item.churchName !== filterChurch) return false;
-      if (searchTerm.trim()) {
-        const norm = normalizeArabicText(searchTerm);
-        const caseDisplayName = item.caseObj.caseName || item.caseObj.name || item.caseObj.beneficiaryName || '';
-        const nameMatch = normalizeArabicText(caseDisplayName).includes(norm);
-        const typeMatch = normalizeArabicText(item.caseObj.executedProjectType || item.caseObj.projectType || '').includes(norm);
-        const churchMatch = normalizeArabicText(item.churchName || '').includes(norm);
-        const regMatch = normalizeArabicText(item.regionName || '').includes(norm);
-        if (!nameMatch && !typeMatch && !churchMatch && !regMatch) return false;
-      }
-      return true;
-    });
+    return allExecutedCases.filter(matchesActiveFilters);
   }, [allExecutedCases, filterRegion, filterChurch, searchTerm]);
+
+  const matchingInitialCount = useMemo(() => {
+    return pendingInitialCases.filter(matchesActiveFilters).length;
+  }, [pendingInitialCases, filterRegion, filterChurch, searchTerm]);
 
   // Compute Analytics Data by Project Category
   const analytics = useMemo(() => {
@@ -15840,7 +15866,7 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
             >
               <option value="">كل الكنائس ({uniqueChurches.length})</option>
               {uniqueChurches.map(ch => (
-                <option key={ch} value={ch}>{ch}</option>
+                <option key={ch.key} value={ch.key}>{ch.label} ({formatNumber(ch.count)})</option>
               ))}
             </select>
           </div>
@@ -15875,10 +15901,15 @@ function AnalyticsPage({ allVisits = [], onNavigateToCase, onExport }) {
             <div className="text-lg sm:text-2xl font-black text-gray-900 font-sans">
               {formatNumber(analytics.grandTotalValue)} <span className="text-xs font-bold text-gray-500">ج.م</span>
             </div>
-            <div className="text-xs text-gray-500 mt-1 flex items-center gap-1.5 font-medium">
+            <div className="text-xs text-gray-500 mt-1 flex flex-wrap items-center gap-1.5 font-medium">
               <span>{formatNumber(analytics.grandTotalCases)} حالة منفذة</span>
               <span>•</span>
               <span className="text-blue-600 font-bold">{analytics.categoriesList.length} أنشطة مختلفة</span>
+              {matchingInitialCount > 0 && (
+                <span className="text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-md text-[10px] font-bold">
+                  + {formatNumber(matchingInitialCount)} موافقة مبدئية
+                </span>
+              )}
             </div>
           </div>
           <div className="absolute bottom-0 right-0 left-0 h-1 bg-gradient-to-r from-blue-400 to-blue-600"></div>
@@ -21871,7 +21902,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796803680114";
+      const CLIENT_BUILD_ID = "1796804171385";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
