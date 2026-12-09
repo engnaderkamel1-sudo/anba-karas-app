@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796804171385" />
+  <meta name="app-build-id" content="1796804514262" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -121,6 +121,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
 
     
     const getChurchStats = (churchLoc) => {
+        const parseNum = (v) => (typeof parseArabicNumeric === 'function' ? parseArabicNumeric(v) : parseFloat(v)) || 0;
         let totalCases = 0;
         let cancelledCases = 0;
         let totalValue = 0;
@@ -133,14 +134,20 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                   return;
                 }
                 totalCases++;
-                totalValue += (parseFloat(c.projectValue) || 0);
-                totalInst += (parseFloat(c.installmentAmount) || 0);
+                const isExec = c.status === 'executed';
+                const val = isExec ? (parseNum(c.executedProjectValue) || parseNum(c.projectValue)) : parseNum(c.projectValue);
+                const inst = isExec ? (parseNum(c.executedInstallmentAmount) || parseNum(c.installmentAmount)) : parseNum(c.installmentAmount);
+                totalValue += val;
+                if (!c.isExempted) {
+                  totalInst += inst;
+                }
             });
         });
         return { totalCases, cancelledCases, totalValue, totalInst, totalGroups };
     };
 
     const summarizeChurchesFinancials = (churches) => {
+        const parseNum = (v) => (typeof parseArabicNumeric === 'function' ? parseArabicNumeric(v) : parseFloat(v)) || 0;
         let totalCases = 0;
         let cancelledCases = 0;
         let executedCasesCount = 0;
@@ -158,17 +165,17 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                       return;
                     }
                     totalCases++;
-                    const val = parseFloat(c.projectValue) || 0;
-                    const execVal = parseFloat(c.executedProjectValue) || val;
-                    const inst = parseFloat(c.installmentAmount) || 0;
-                    const execInst = parseFloat(c.executedInstallmentAmount) || inst;
+                    const val = parseNum(c.projectValue);
+                    const execVal = parseNum(c.executedProjectValue) || val;
+                    const inst = parseNum(c.installmentAmount);
+                    const execInst = parseNum(c.executedInstallmentAmount) || inst;
 
                     totalApprovedValue += val;
                     if (c.status === 'executed') {
                       executedCasesCount++;
                       totalExecutedValue += execVal;
-                      totalInst += execInst;
-                    } else {
+                      if (!c.isExempted) totalInst += execInst;
+                    } else if (!c.isExempted) {
                       totalInst += inst;
                     }
                 });
@@ -1700,20 +1707,32 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         return handleExportPdfPrint(visitData, options);
       }
 
+      const targetWidth = parts.isServantsCompact ? 740 : 1060;
+      const hostWrapper = document.createElement('div');
+      hostWrapper.style.cssText = `position:fixed;top:0;left:0;width:${targetWidth}px;height:100vh;overflow:hidden;z-index:99990;background:#ffffff;pointer-events:none;`;
+
       const container = document.createElement('div');
       container.className = 'pdf-export-root';
       container.setAttribute('dir', 'rtl');
-      container.style.cssText = `position:fixed;left:-99999px;top:0;width:${parts.isServantsCompact ? '760px' : '1080px'};background:#ffffff;padding:14px;z-index:-1;`;
+      container.style.cssText = `position:static;margin:0;width:${targetWidth}px;background:#ffffff;padding:14px;`;
       container.innerHTML = `<style>${parts.stylesCss}</style>${parts.contentHtml}`;
-      document.body.appendChild(container);
+      hostWrapper.appendChild(container);
+
+      const loadingOverlay = document.createElement('div');
+      loadingOverlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,47,108,0.88);color:#ffffff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:Cairo,Segoe UI,Tahoma,sans-serif;direction:rtl;font-size:16px;font-weight:700;';
+      loadingOverlay.innerHTML = `<div style="font-size:32px;">📄</div><div>جاري تجهيز وتنزيل ملف PDF...</div><div style="font-size:12px;color:#cbd5e1;font-weight:500;">${escapeHtmlForPrint(parts.safeFileName)}.pdf</div>`;
+
+      document.body.appendChild(hostWrapper);
+      document.body.appendChild(loadingOverlay);
 
       try {
+        await new Promise(resolve => setTimeout(resolve, 120));
         await html2pdf()
           .set({
             margin: [8, 8, 8, 8],
             filename: `${parts.safeFileName}.pdf`,
             image: { type: 'jpeg', quality: 0.96 },
-            html2canvas: { scale: 2, useCORS: true, logging: false },
+            html2canvas: { scale: 2, useCORS: true, logging: false, scrollX: 0, scrollY: 0, windowWidth: targetWidth + 40 },
             jsPDF: { unit: 'mm', format: 'a4', orientation: parts.isServantsCompact ? 'portrait' : 'landscape' },
             pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
           })
@@ -1727,7 +1746,8 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         console.error('Direct PDF generation error:', err);
         return handleExportPdfPrint(visitData, options);
       } finally {
-        try { document.body.removeChild(container); } catch (e) {}
+        try { document.body.removeChild(hostWrapper); } catch (e) {}
+        try { document.body.removeChild(loadingOverlay); } catch (e) {}
       }
     };
 
@@ -7831,23 +7851,22 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
 // ================================================================
 // MODULE: components/InstallmentModal.js
 // ================================================================
-    function InstallmentModal({ caseObj, churchName, regionName, onSavePayments, onClose }) {
-      const totalAmount = parseFloat(caseObj.executedProjectValue || caseObj.projectValue) || 0;
-      const monthlyAmount = parseFloat(caseObj.executedInstallmentAmount || caseObj.installmentAmount) || 0;
-      const totalMonths = monthlyAmount > 0 ? Math.ceil(totalAmount / monthlyAmount) : 0;
-      
-      const payments = caseObj.payments || [];
-      const totalPaid = payments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-      const rawRemaining = Math.max(0, totalAmount - totalPaid);
-
-      // Exemption (إعفاء الحالة لوفاة أو مرض)
-      const isExempted = !!caseObj.isExempted;
-      const exemptedAmount = isExempted
-        ? (caseObj.exemptedAmount !== undefined ? parseFloat(caseObj.exemptedAmount) : rawRemaining)
-        : 0;
-      const remainingAmount = isExempted ? 0 : rawRemaining;
-      const isCompleted = !isExempted && rawRemaining <= 0 && totalAmount > 0;
+    function InstallmentModal({ caseObj, churchName, regionName, visitDate = '', onSavePayments, onClose }) {
+      const isReadOnlyMode = typeof window !== 'undefined' && (new URLSearchParams(window.location.search).get('mode') === 'view' || new URLSearchParams(window.location.search).get('readonly') === 'true');
+      const fin = computeExecutedCaseFinancials(caseObj, visitDate);
+      const totalAmount = fin.totalAmt;
+      const monthlyAmount = fin.monthlyAmt;
+      const totalMonths = fin.totalMonths;
+      const payments = fin.payments;
+      const totalPaid = fin.totalPaid;
+      const isExempted = fin.isExempted;
+      const exemptedAmount = fin.exemptedAmount;
+      const remainingAmount = fin.remainingAmt;
+      const isCompleted = fin.isCompleted;
       const paidPercentage = totalAmount > 0 ? Math.min(100, Math.round((totalPaid / totalAmount) * 100)) : 0;
+
+      const [isSaving, setIsSaving] = useState(false);
+      const [saveError, setSaveError] = useState('');
 
       // Exemption modal dialog state
       const [showExemptionDialog, setShowExemptionDialog] = useState(false);
@@ -7861,19 +7880,27 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           window.notifyWarning('يرجى اختيار سبب الإعفاء.');
           return;
         }
-        const rem = Math.max(0, totalAmount - totalPaid);
-        const res = await onSavePayments(payments, {
-          isExempted: true,
-          exemptionReason,
-          exemptionNotes: exemptionNotes.trim(),
-          exemptedAt: exemptedDate || new Date().toISOString().split('T')[0],
-          exemptedAmount: rem
-        });
-        if (res && res.ok) {
-          setShowExemptionDialog(false);
-          if (!res.offline) {
-            window.notifySuccess('تم بنجاح تسجيل إعفاء الحالة وإسقاط باقي الأقساط.');
+        setIsSaving(true);
+        setSaveError('');
+        try {
+          const rem = Math.max(0, totalAmount - totalPaid);
+          const res = await onSavePayments(payments, {
+            isExempted: true,
+            exemptionReason,
+            exemptionNotes: exemptionNotes.trim(),
+            exemptedAt: exemptedDate || new Date().toISOString().split('T')[0],
+            exemptedAmount: rem
+          });
+          if (res && res.ok) {
+            setShowExemptionDialog(false);
+            if (!res.offline) {
+              window.notifySuccess('تم بنجاح تسجيل إعفاء الحالة وإسقاط باقي الأقساط.');
+            }
+          } else {
+            setSaveError((res && res.errorMsg) || 'تعذر حفظ الإعفاء. يرجى التأكد من الاتصال وصلاحية الحساب.');
           }
+        } finally {
+          setIsSaving(false);
         }
       };
 
@@ -7911,22 +7938,35 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const [tempFirstDate, setTempFirstDate] = useState(caseObj.firstInstallmentDate || '');
 
       const handleSaveFirstDate = async () => {
-        if (!tempFirstDate) {
-          window.notifyWarning('يرجى اختيار تاريخ صحيح.');
+        if (!tempFirstDate || isSaving) {
+          if (!tempFirstDate) window.notifyWarning('يرجى اختيار تاريخ صحيح.');
           return;
         }
-        const res = await onSavePayments(undefined, { firstInstallmentDate: tempFirstDate });
-        if (res && res.ok) {
-          setIsEditingFirstDate(false);
-          if (!res.offline) {
-            window.notifySuccess('تم تحديث موعد استحقاق أول قسط للحالة بنجاح.');
+        setIsSaving(true);
+        setSaveError('');
+        try {
+          const res = await onSavePayments(undefined, { firstInstallmentDate: tempFirstDate });
+          if (res && res.ok) {
+            setIsEditingFirstDate(false);
+            if (!res.offline) {
+              window.notifySuccess('تم تحديث موعد استحقاق أول قسط للحالة بنجاح.');
+            }
+          } else {
+            setSaveError((res && res.errorMsg) || 'تعذر حفظ موعد أول قسط على الخادم.');
           }
+        } finally {
+          setIsSaving(false);
         }
       };
 
       const handleAddPayment = async (e) => {
         e.preventDefault();
-        const amt = parseFloat(newAmount);
+        if (isSaving) return;
+        if (isReadOnlyMode) {
+          setSaveError('التطبيق مفتوح حالياً في وضع المشاهدة فقط ولا يمكن حفظ دفعات.');
+          return;
+        }
+        const amt = parseArabicNumeric(newAmount);
         if (!amt || amt <= 0) {
           window.notifyWarning('يرجى إدخال مبلغ صحيح للسداد.');
           return;
@@ -7940,19 +7980,30 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
         };
 
         const updatedPayments = [...payments, newPayment];
-        const res = await onSavePayments(updatedPayments);
-        if (res && res.ok) {
-          if (!res.offline) {
-            window.notifySuccess(`تم بنجاح تسجيل دفعة سداد بمبلغ ${formatNumber(amt)} ج.م`);
-          }
-          setNewNotes('');
-          setNewPaidDate(new Date().toISOString().split('T')[0]);
-          const newRem = Math.max(0, remainingAmount - amt);
-          if (newRem > 0 && monthlyAmount > 0) {
-            setNewAmount(Math.min(monthlyAmount, newRem));
+        setIsSaving(true);
+        setSaveError('');
+        try {
+          const res = await onSavePayments(updatedPayments);
+          if (res && res.ok) {
+            if (!res.offline) {
+              window.notifySuccess(`تم بنجاح تسجيل دفعة سداد بمبلغ ${formatNumber(amt)} ج.م`);
+            }
+            setNewNotes('');
+            setNewPaidDate(new Date().toISOString().split('T')[0]);
+            const newRem = Math.max(0, remainingAmount - amt);
+            if (newRem > 0 && monthlyAmount > 0) {
+              setNewAmount(Math.min(monthlyAmount, newRem));
+            } else {
+              setNewAmount('');
+            }
           } else {
-            setNewAmount('');
+            setSaveError((res && res.errorMsg) || 'تعذر حفظ دفعة السداد على الخادم. تأكد من تسجيل الدخول بحساب معتمد والاتصال بالإنترنت.');
           }
+        } catch (err) {
+          console.error('Add payment error:', err);
+          setSaveError('حدث خطأ غير متوقع أثناء حفظ الدفعة. يرجى إعادة المحاولة.');
+        } finally {
+          setIsSaving(false);
         }
       };
 
@@ -7970,7 +8021,8 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       };
 
       const handleSaveEditedPayment = async () => {
-        const amt = parseFloat(editAmount);
+        if (isSaving) return;
+        const amt = parseArabicNumeric(editAmount);
         if (!amt || amt <= 0) {
           window.notifyWarning('يرجى إدخال مبلغ صحيح.');
           return;
@@ -7986,12 +8038,20 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           }
           return p;
         });
-        const res = await onSavePayments(updatedPayments);
-        if (res && res.ok) {
-          if (!res.offline) {
-            window.notifySuccess('تم تعديل بيانات دفعة السداد بنجاح!');
+        setIsSaving(true);
+        setSaveError('');
+        try {
+          const res = await onSavePayments(updatedPayments);
+          if (res && res.ok) {
+            if (!res.offline) {
+              window.notifySuccess('تم تعديل بيانات دفعة السداد بنجاح!');
+            }
+            setEditingPaymentId(null);
+          } else {
+            setSaveError((res && res.errorMsg) || 'تعذر حفظ تعديل الدفعة على الخادم.');
           }
-          setEditingPaymentId(null);
+        } finally {
+          setIsSaving(false);
         }
       };
 
@@ -8089,26 +8149,12 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       const firstDueDate = baseSchedule.length > 0 ? baseSchedule[0].dueDateStr : '—';
       const lastDueDate = baseSchedule.length > 0 ? baseSchedule[baseSchedule.length - 1].dueDateStr : '—';
 
-      // Overdue calculations
-      const todayStr = new Date().toISOString().split('T')[0];
-      let dueInstallmentsCount = 0;
-      let expectedDueAmount = 0;
-      baseSchedule.forEach(inst => {
-        if (inst.dueDateStr <= todayStr) {
-          dueInstallmentsCount++;
-          expectedDueAmount += inst.amount;
-        }
-      });
-      expectedDueAmount = Math.min(expectedDueAmount, totalAmount);
-
-      let overdueAmount = 0;
-      let overdueCount = 0;
-      let isOverdue = false;
-      if (!isExempted && totalPaid < expectedDueAmount && !isCompleted && remainingAmount > 0) {
-        overdueAmount = Math.min(remainingAmount, expectedDueAmount - totalPaid);
-        overdueCount = monthlyAmount > 0 ? Math.ceil(overdueAmount / monthlyAmount) : 1;
-        isOverdue = true;
-      }
+      // Overdue & due calculations unified with InstallmentsPage & AnalyticsPage
+      const dueInstallmentsCount = fin.dueInstallmentsCount;
+      const expectedDueAmount = fin.expectedDueAmount;
+      const overdueAmount = fin.overdueAmount;
+      const overdueCount = fin.overdueCount;
+      const isOverdue = fin.isOverdue;
 
       return (
         <div id="app-installment-modal" className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-fade-in">
@@ -8361,14 +8407,25 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                   </div>
 
                   <form onSubmit={handleAddPayment} className="space-y-3">
+                    {saveError && (
+                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-bold flex items-start gap-2">
+                        <span>⚠️</span>
+                        <span>{saveError}</span>
+                      </div>
+                    )}
+                    {isReadOnlyMode && (
+                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold">
+                        👁️ وضع المشاهدة فقط: لا يمكن تسجيل أو تعديل دفعات السداد في هذا الوضع.
+                      </div>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs font-semibold text-gray-700 mb-1">المبلغ المسدد (ج.م) *</label>
                         <input
-                          type="number"
-                          step="any"
+                          type="text"
+                          inputMode="decimal"
                           required
-                          disabled={isCompleted}
+                          disabled={isCompleted || isReadOnlyMode || isSaving}
                           value={newAmount}
                           onChange={(e) => setNewAmount(e.target.value)}
                           placeholder="المبلغ المدفوع..."
@@ -8422,15 +8479,15 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                     <div className="flex justify-end pt-1">
                       <button
                         type="submit"
-                        disabled={isCompleted}
+                        disabled={isCompleted || isReadOnlyMode || isSaving}
                         className={`px-6 py-2 rounded-lg text-xs sm:text-sm font-bold shadow transition-all flex items-center gap-1.5 ${
-                          isCompleted 
+                          (isCompleted || isReadOnlyMode)
                             ? 'bg-gray-300 text-gray-500 cursor-not-allowed shadow-none' 
-                            : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                            : 'bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white'
                         }`}
                       >
                         <CheckCircle size={16} />
-                        <span>{isCompleted ? 'تم سداد كامل المبلغ المطلوب ✅' : 'حفظ دفعة السداد'}</span>
+                        <span>{isSaving ? 'جاري حفظ الدفعة...' : isCompleted ? 'تم سداد كامل المبلغ المطلوب ✅' : 'حفظ دفعة السداد'}</span>
                       </button>
                     </div>
                   </form>
@@ -8798,10 +8855,18 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
     }) {
       const [paidDate, setPaidDate] = useState(() => new Date().toISOString().split('T')[0]);
       const [notes, setNotes] = useState('سداد قسط شهري مجمع');
+      const [isSubmitting, setIsSubmitting] = useState(false);
+      const [submitError, setSubmitError] = useState('');
 
-      // Track selected case IDs for payment (all selected by default)
+      const eligibleCases = targetCases.filter(item => {
+        const c = item.caseObj || item;
+        const fin = computeExecutedCaseFinancials(c, item.visitDate || '');
+        return !fin.isExempted && !fin.isCompleted && fin.remainingAmt > 0;
+      });
+
+      // Track selected case IDs for payment (all eligible selected by default)
       const [selectedCaseIds, setSelectedCaseIds] = useState(() => {
-        return new Set(targetCases.map(item => (item.caseObj ? item.caseObj.id : item.id)));
+        return new Set(eligibleCases.map(item => (item.caseObj ? item.caseObj.id : item.id)));
       });
 
       // Toggle selection
@@ -8815,34 +8880,31 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
       };
 
       const toggleSelectAll = () => {
-        if (selectedCaseIds.size === targetCases.length) {
+        if (selectedCaseIds.size === eligibleCases.length) {
           setSelectedCaseIds(new Set());
         } else {
-          setSelectedCaseIds(new Set(targetCases.map(item => (item.caseObj ? item.caseObj.id : item.id))));
+          setSelectedCaseIds(new Set(eligibleCases.map(item => (item.caseObj ? item.caseObj.id : item.id))));
         }
       };
 
-      // Calculate totals for selected cases
+      // Calculate totals for selected cases using unified financials helper
       let selectedCount = 0;
       let totalAmountToCollect = 0;
 
-      targetCases.forEach(item => {
+      eligibleCases.forEach(item => {
         const c = item.caseObj || item;
         const cid = c.id;
         if (selectedCaseIds.has(cid)) {
           selectedCount++;
-          const total = parseFloat(c.executedProjectValue || c.projectValue) || 0;
-          const monthly = parseFloat(c.executedInstallmentAmount || c.installmentAmount) || 0;
-          const payments = c.payments || [];
-          const paid = payments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-          const remaining = Math.max(0, total - paid);
-          const payAmt = monthly > 0 ? Math.min(monthly, remaining) : remaining;
+          const fin = computeExecutedCaseFinancials(c, item.visitDate || '');
+          const payAmt = fin.monthlyAmt > 0 ? Math.min(fin.monthlyAmt, fin.remainingAmt) : fin.remainingAmt;
           totalAmountToCollect += payAmt;
         }
       });
 
-      const handleSubmit = (e) => {
+      const handleSubmit = async (e) => {
         e.preventDefault();
+        if (isSubmitting) return;
         if (selectedCaseIds.size === 0) {
           window.notifyWarning('برجاء تحديد حالة واحدة على الأقل للسداد.');
           return;
@@ -8851,7 +8913,19 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
           window.notifyWarning('برجاء إدخال تاريخ السداد.');
           return;
         }
-        onConfirm(paidDate, notes, Array.from(selectedCaseIds));
+        setIsSubmitting(true);
+        setSubmitError('');
+        try {
+          const res = await onConfirm(paidDate, notes, Array.from(selectedCaseIds));
+          if (res && res.ok === false) {
+            setSubmitError(res.errorMsg || 'تعذر حفظ السداد المجمع على الخادم. يرجى التأكد من الصلاحيات والإنترنت.');
+          }
+        } catch (err) {
+          console.error('Batch payment error:', err);
+          setSubmitError('حدث خطأ أثناء تنفيذ السداد المجمع.');
+        } finally {
+          setIsSubmitting(false);
+        }
       };
 
       return (
@@ -8939,14 +9013,14 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
               <div className="space-y-2">
                 <div className="flex justify-between items-center">
                   <span className="text-xs font-bold text-gray-800">
-                    قائمة الحالات المشمولة ({targetCases.length} حالة جارية):
+                    قائمة الحالات المشمولة ({eligibleCases.length} حالة جارية):
                   </span>
                   <button
                     type="button"
                     onClick={toggleSelectAll}
                     className="text-xs font-bold text-emerald-700 hover:text-emerald-900 underline"
                   >
-                    {selectedCaseIds.size === targetCases.length ? 'إلغاء تحديد الكل' : 'تحديد الكل'}
+                    {selectedCaseIds.size === eligibleCases.length ? 'إلغاء تحديد الكل' : 'تحديد الكل'}
                   </button>
                 </div>
 
@@ -8957,7 +9031,7 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                         <th className="p-2.5 w-10 text-center">
                           <input
                             type="checkbox"
-                            checked={selectedCaseIds.size === targetCases.length && targetCases.length > 0}
+                            checked={selectedCaseIds.size === eligibleCases.length && eligibleCases.length > 0}
                             onChange={toggleSelectAll}
                             className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer"
                           />
@@ -8969,15 +9043,12 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
-                      {targetCases.map(item => {
+                      {eligibleCases.map(item => {
                         const c = item.caseObj || item;
                         const cid = c.id;
-                        const total = parseFloat(c.executedProjectValue || c.projectValue) || 0;
-                        const monthly = parseFloat(c.executedInstallmentAmount || c.installmentAmount) || 0;
-                        const payments = c.payments || [];
-                        const paid = payments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-                        const remaining = Math.max(0, total - paid);
-                        const payAmt = monthly > 0 ? Math.min(monthly, remaining) : remaining;
+                        const fin = computeExecutedCaseFinancials(c, item.visitDate || '');
+                        const remaining = fin.remainingAmt;
+                        const payAmt = fin.monthlyAmt > 0 ? Math.min(fin.monthlyAmt, remaining) : remaining;
                         const isSelected = selectedCaseIds.has(cid);
 
                         return (
@@ -9023,22 +9094,30 @@ const ANBA_KARAS_SPLASH_IMAGE = "anba_karas_splash.jpg";
                 </div>
               </div>
 
+              {submitError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-bold flex items-start gap-2">
+                  <span>⚠️</span>
+                  <span>{submitError}</span>
+                </div>
+              )}
+
               {/* Action Buttons */}
               <div className="pt-3 border-t border-gray-100 flex flex-col-reverse sm:flex-row justify-end items-center gap-3">
                 <button
                   type="button"
                   onClick={onClose}
+                  disabled={isSubmitting}
                   className="w-full sm:w-auto px-5 py-2.5 rounded-xl border border-gray-300 text-gray-700 text-xs font-bold hover:bg-gray-50 transition-colors"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
-                  disabled={selectedCount === 0}
+                  disabled={selectedCount === 0 || isSubmitting}
                   className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2 transition-all"
                 >
                   <CheckCircle size={16} />
-                  <span>تأكيد تسجيل السداد ({selectedCount} حالة • {formatNumber(totalAmountToCollect)} ج.م)</span>
+                  <span>{isSubmitting ? 'جاري تسجيل السداد...' : `تأكيد تسجيل السداد (${selectedCount} حالة • ${formatNumber(totalAmountToCollect)} ج.م)`}</span>
                 </button>
               </div>
             </form>
@@ -13208,14 +13287,9 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
               ...sg,
               cases: (sg.cases || []).map(c => {
                 if (vCaseSet.has(c.id)) {
-                  const total = parseFloat(c.executedProjectValue || c.projectValue) || 0;
-                  const monthly = parseFloat(c.executedInstallmentAmount || c.installmentAmount) || 0;
-                  const payments = c.payments || [];
-                  const paid = payments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-                  const remaining = Math.max(0, total - paid);
-
-                  if (remaining > 0) {
-                    const payAmt = monthly > 0 ? Math.min(monthly, remaining) : remaining;
+                  const fin = computeExecutedCaseFinancials(c, targetVisit.date || '');
+                  if (!fin.isExempted && !fin.isCompleted && fin.remainingAmt > 0) {
+                    const payAmt = fin.monthlyAmt > 0 ? Math.min(fin.monthlyAmt, fin.remainingAmt) : fin.remainingAmt;
                     if (payAmt > 0) {
                       totalPaidCasesCount++;
                       totalPaidAmount += payAmt;
@@ -13228,7 +13302,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
                       };
                       return {
                         ...c,
-                        payments: [...payments, newPayment]
+                        payments: [...(c.payments || []), newPayment]
                       };
                     }
                   }
@@ -13245,7 +13319,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
           });
           if (!res || !res.ok) {
             allOk = false;
-            break;
+            return { ok: false, errorMsg: (res && res.errorMsg) || 'تعذر حفظ السداد المجمع على الخادم.' };
           }
           if (res.offline) anyOffline = true;
         }
@@ -13255,7 +13329,9 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
           if (!anyOffline) {
             window.notifySuccess(`تم تسجيل سداد القسط بنجاح لعدد (${totalPaidCasesCount}) حالة بإجمالي ${formatNumber(totalPaidAmount)} ج.م.`);
           }
+          return { ok: true };
         }
+        return { ok: false, errorMsg: 'تعذر حفظ السداد المجمع.' };
       };
 
       // Build Today's Payments Summary for WhatsApp / Quick Reference
@@ -14612,6 +14688,7 @@ function InstallmentsPage({ allVisits, onUpdateVisit, onExport }) {
               caseObj={activeModalCaseInfo.caseObj}
               churchName={activeModalCaseInfo.churchName}
               regionName={activeModalCaseInfo.regionName}
+              visitDate={activeModalCaseInfo.visitDate || ''}
               onSavePayments={handleSavePayments}
               onClose={() => setActiveModalCaseInfo(null)}
             />
@@ -17204,7 +17281,15 @@ const AuthService = (() => {
         // 2. Second Tier: Direct REST API
         try {
             const restData = await restSignIn(cleanEmail, password);
-            const profile = {
+            let existingProfile = null;
+            try {
+                existingProfile = await getUserProfile(restData.localId);
+            } catch (e) {}
+            const profile = existingProfile ? {
+                ...existingProfile,
+                lastLoginAt: Date.now(),
+                ...(isAdmin ? { role: 'admin', status: 'approved' } : {})
+            } : {
                 uid: restData.localId,
                 email: cleanEmail,
                 name: restData.displayName || cleanEmail.split('@')[0],
@@ -17213,7 +17298,11 @@ const AuthService = (() => {
                 lastLoginAt: Date.now()
             };
             if (db) {
-                db.collection('users').doc(restData.localId).set(profile, { merge: true }).catch(() => {});
+                if (existingProfile) {
+                    db.collection('users').doc(restData.localId).update({ lastLoginAt: Date.now() }).catch(() => {});
+                } else {
+                    db.collection('users').doc(restData.localId).set(profile, { merge: true }).catch(() => {});
+                }
             }
             saveSession(profile);
             return profile;
@@ -20693,12 +20782,14 @@ function App() {
 
       const safeUpdateVisit = async (upd, reason = 'general', activityInfo = null) => {
         if (isReadOnly) {
-          window.notifyWarning('عذراً، أنت في وضع المشاهدة فقط ولا يمكن حفظ التعديلات.');
-          return { ok: false, reason: 'readonly' };
+          const msg = 'عذراً، أنت في وضع المشاهدة فقط ولا يمكن حفظ التعديلات.';
+          window.notifyWarning(msg);
+          return { ok: false, reason: 'readonly', errorMsg: msg };
         }
         if (!db || !upd || !upd.id) {
-          window.notifyError('تعذر الحفظ: بيانات الزيارة غير مكتملة أو قاعدة البيانات غير متاحة.');
-          return { ok: false, reason: 'invalid' };
+          const msg = 'تعذر الحفظ: بيانات الزيارة غير مكتملة أو قاعدة البيانات غير متاحة.';
+          window.notifyError(msg);
+          return { ok: false, reason: 'invalid', errorMsg: msg };
         }
 
         const cleanUpd = stripUndefinedDeep(upd);
@@ -20810,10 +20901,11 @@ function App() {
           console.warn("safeUpdateVisit transaction error:", err);
 
           if (err && (err.code === 'permission-denied' || err.code === 'unauthenticated')) {
+            const authMsg = 'تعذر الحفظ: السيرفر رفض التعديل لعدم توفر الصلاحية أو انتهاء جلسة الدخول. يرجى تسجيل الدخول مجدداً.';
             markVisitPendingRetry(cleanUpd, reason, activityInfo);
             setSyncStatus('error');
-            handleCloudAuthRejection('تعذر الحفظ: السيرفر رفض التعديل لعدم توفر الصلاحية أو انتهاء جلسة الدخول. يرجى تسجيل الدخول مجدداً.');
-            return { ok: false, error: err };
+            handleCloudAuthRejection(authMsg);
+            return { ok: false, reason: 'auth', error: err, errorMsg: authMsg };
           }
 
           if ((typeof navigator !== 'undefined' && !navigator.onLine) || (err && (err.code === 'unavailable' || err.code === 'failed-precondition'))) {
@@ -20841,11 +20933,14 @@ function App() {
             markVisitPendingRetry(cleanUpd, reason, activityInfo);
             setSyncStatus('error');
             if (fallbackErr && (fallbackErr.code === 'permission-denied' || fallbackErr.code === 'unauthenticated')) {
-              handleCloudAuthRejection('تعذر الحفظ: السيرفر رفض التعديل لعدم توفر الصلاحية أو انتهاء جلسة الدخول.');
+              const authMsg = 'تعذر الحفظ: السيرفر رفض التعديل لعدم توفر الصلاحية أو انتهاء جلسة الدخول.';
+              handleCloudAuthRejection(authMsg);
+              return { ok: false, reason: 'auth', error: fallbackErr, errorMsg: authMsg };
             } else {
+              const netMsg = 'فشل حفظ التعديلات على السيرفر. يرجى التأكد من الإنترنت وإعادة المحاولة.';
               window.notifyError('فشل حفظ التعديلات على السيرفر. يمكنك الضغط على شارة "إعادة المحاولة" في الأعلى بعد التأكد من الإنترنت.');
+              return { ok: false, error: fallbackErr, errorMsg: netMsg };
             }
-            return { ok: false, error: fallbackErr };
           }
         }
       };
@@ -21556,6 +21651,7 @@ function App() {
                caseObj={quickActionModalCase.caseObj}
                churchName={quickActionModalCase.churchName}
                regionName={quickActionModalCase.regionName || ''}
+               visitDate={quickActionModalCase.visitDate || ''}
                onSavePayments={async (updatedPayments, caseMeta = {}) => {
                  const targetVisit = allVisits.find(v => v.id === quickActionModalCase.visitId);
                  if (!targetVisit) return { ok: false };
@@ -21902,7 +21998,7 @@ function App() {
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796804171385";
+      const CLIENT_BUILD_ID = "1796804514262";
       let isUpdating = false;
 
       function isUserActivelyEditing() {
