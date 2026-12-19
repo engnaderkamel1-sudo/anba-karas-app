@@ -11,10 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="خدمة الأنبا كاراس" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="app-build-id" content="1796820269247" />
-  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-  <meta http-equiv="Pragma" content="no-cache" />
-  <meta http-equiv="Expires" content="0" />
+  <meta name="app-build-id" content="1797697169316" />
   
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -18592,36 +18589,71 @@ const AuthService = (() => {
     // Manages online user presence, login notifications, and full-screen state mirroring
     const CollaborationService = {
       presenceInterval: null,
+      visibilityHandler: null,
+      unloadHandler: null,
       scrollThrottleTimer: null,
       knownCollaborators: new Set(),
       hasInitializedPresence: false,
 
-      // Register current user as active with their current page tab and ping every 30 seconds
+      cleanupPresenceListeners() {
+        if (this.presenceInterval) {
+          clearInterval(this.presenceInterval);
+          this.presenceInterval = null;
+        }
+        if (this.visibilityHandler) {
+          document.removeEventListener('visibilitychange', this.visibilityHandler);
+          this.visibilityHandler = null;
+        }
+        if (this.unloadHandler) {
+          window.removeEventListener('beforeunload', this.unloadHandler);
+          this.unloadHandler = null;
+        }
+      },
+
+      // Register current user as active with their current page tab and ping every 75 seconds while visible
       startPresence(user, currentTab = 'execution') {
         if (!db || !user || !user.email) return;
+        this.cleanupPresenceListeners();
+
         const safeId = user.email.replace(/[.@]/g, '_');
         const userRef = db.collection('app_collaborators').doc(safeId);
+        let lastPingAt = 0;
 
-        const ping = (tab) => {
+        const ping = (tab, force = false) => {
+          if (!force && document.visibilityState === 'hidden') return;
+          const now = Date.now();
+          if (!force && now - lastPingAt < 15000) return;
+          lastPingAt = now;
           userRef.set({
             email: user.email,
             name: user.name || user.email.split('@')[0],
             role: user.role || 'servant',
             currentTab: tab || currentTab,
-            lastActive: Date.now()
+            lastActive: now
           }, { merge: true }).catch(err => console.warn('Presence ping err:', err));
         };
 
-        ping(currentTab);
-        if (this.presenceInterval) clearInterval(this.presenceInterval);
-        this.presenceInterval = setInterval(() => ping(window.__currentActiveTab || currentTab), 25000);
+        ping(currentTab, true);
+        this.presenceInterval = setInterval(() => {
+          if (document.visibilityState === 'visible') {
+            ping(window.__currentActiveTab || currentTab);
+          }
+        }, 75000);
+
+        this.visibilityHandler = () => {
+          if (document.visibilityState === 'visible') {
+            ping(window.__currentActiveTab || currentTab);
+          }
+        };
+        document.addEventListener('visibilitychange', this.visibilityHandler);
 
         // Remove presence on window unload
-        window.addEventListener('beforeunload', () => {
+        this.unloadHandler = () => {
           try {
             userRef.delete();
           } catch(e) {}
-        });
+        };
+        window.addEventListener('beforeunload', this.unloadHandler);
       },
 
       updateCurrentTab(user, tab) {
@@ -18634,17 +18666,14 @@ const AuthService = (() => {
       },
 
       stopPresence(user) {
-        if (this.presenceInterval) {
-          clearInterval(this.presenceInterval);
-          this.presenceInterval = null;
-        }
+        this.cleanupPresenceListeners();
         if (db && user && user.email) {
           const safeId = user.email.replace(/[.@]/g, '_');
           db.collection('app_collaborators').doc(safeId).delete().catch(() => {});
         }
       },
 
-      // Listen for other online collaborators active within last 2 minutes and notify when someone joins
+      // Listen for other online collaborators active within last 3 minutes and notify when someone joins
       listenToOnlineCollaborators(currentUser, onUpdate, onUserJoined) {
         if (!db) return () => {};
         const safeCurrentId = currentUser?.email ? currentUser.email.replace(/[.@]/g, '_') : '';
@@ -18654,8 +18683,8 @@ const AuthService = (() => {
           const activeList = [];
           snap.forEach(doc => {
             const data = doc.data();
-            // Active if pinged in last 120 seconds (2 minutes) and not current user
-            if (doc.id !== safeCurrentId && data.lastActive && (now - data.lastActive < 120000)) {
+            // Active if pinged in last 180 seconds (3 minutes) and not current user
+            if (doc.id !== safeCurrentId && data.lastActive && (now - data.lastActive < 180000)) {
               activeList.push({ id: doc.id, ...data });
 
               // Detect newly entered user
@@ -23275,27 +23304,17 @@ function App() {
     const root = ReactDOM.createRoot(document.getElementById('root'));
     root.render(<App />);
   </script>
-
-  <script>
-    // Automatically unregister old service workers and purge caches to guarantee immediate fresh updates
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.getRegistrations().then(registrations => {
-        for (let reg of registrations) {
-          reg.unregister();
-        }
-      });
-    }
-    if (window.caches) {
-      caches.keys().then(names => {
-        for (let name of names) caches.delete(name);
-      });
-    }
-  </script>
   <!-- AUTOMATIC DEPLOYMENT AUTO-REFRESH SCRIPT -->
   <script>
     (function() {
-      const CLIENT_BUILD_ID = "1796820269247";
+      const CLIENT_BUILD_ID = "1797697169316";
       let isUpdating = false;
+
+      function isNewerBuild(remoteBuildId, clientBuildId) {
+        const remoteNum = Number(remoteBuildId);
+        const clientNum = Number(clientBuildId);
+        return Number.isFinite(remoteNum) && Number.isFinite(clientNum) && remoteNum > clientNum;
+      }
 
       function isUserActivelyEditing() {
         try {
@@ -23308,20 +23327,29 @@ function App() {
         }
       }
 
+      // Clear browser caches and service workers ONLY when applying a real update
       function purgeCachesAndReload() {
+        const cleanupTasks = [];
         if (window.caches) {
-          caches.keys().then(names => {
-            return Promise.all(names.map(name => caches.delete(name)));
-          }).catch(() => {});
+          cleanupTasks.push(
+            caches.keys().then(names => Promise.all(names.map(name => caches.delete(name)))).catch(() => {})
+          );
         }
         if ('serviceWorker' in navigator) {
-          navigator.serviceWorker.getRegistrations().then(registrations => {
-            registrations.forEach(r => r.unregister());
-          }).catch(() => {});
+          cleanupTasks.push(
+            navigator.serviceWorker.getRegistrations().then(registrations => {
+              return Promise.all(registrations.map(r => r.unregister()));
+            }).catch(() => {})
+          );
         }
         const newUrl = new URL(window.location.href);
         newUrl.searchParams.set('_v', Date.now());
-        window.location.replace(newUrl.toString());
+        Promise.race([
+          Promise.all(cleanupTasks),
+          new Promise(resolve => setTimeout(resolve, 400))
+        ]).finally(() => {
+          window.location.replace(newUrl.toString());
+        });
       }
 
       function triggerAppReload(reason) {
@@ -23410,6 +23438,9 @@ function App() {
 
       // Check 1: Real-time Firestore version document
       function initFirestoreVersionListener() {
+        let attempts = 0;
+        const maxAttempts = 20;
+
         const tryListen = () => {
           if (window.firebase && window.firebase.apps && window.firebase.apps.length) {
             try {
@@ -23417,12 +23448,12 @@ function App() {
               db.collection('system').doc('app_version').onSnapshot((doc) => {
                 if (doc.exists) {
                   const data = doc.data();
-                  if (data && data.buildId && CLIENT_BUILD_ID && data.buildId !== CLIENT_BUILD_ID) {
-                    // Double check with static file to prevent false-alarm loop if push failed
+                  if (data && isNewerBuild(data.buildId, CLIENT_BUILD_ID)) {
+                    // Double check static version.json before prompting reload
                     checkVersionJson();
                   }
                 }
-              }, (err) => {
+              }, () => {
                 // Silently ignore permission/network errors on real-time listener
               });
               return true;
@@ -23433,12 +23464,18 @@ function App() {
           return false;
         };
 
-        if (!tryListen()) {
-          setTimeout(tryListen, 2500);
-        }
+        const scheduleAttach = () => {
+          if (tryListen()) return;
+          attempts += 1;
+          if (attempts < maxAttempts) {
+            setTimeout(scheduleAttach, 1500);
+          }
+        };
+
+        scheduleAttach();
       }
 
-      // Check 2: Fetch /version.json
+      // Check 2: Fetch /version.json (runs once on app open or when Firestore signals a newer build)
       async function checkVersionJson() {
         if (isUpdating) return;
         if (!window.location.protocol.startsWith('http')) return;
@@ -23456,18 +23493,20 @@ function App() {
 
           if (res.ok) {
             const data = await res.json();
-            if (data && data.buildId && CLIENT_BUILD_ID && data.buildId !== CLIENT_BUILD_ID) {
-              triggerAppReload('version_json_mismatch');
+            if (data && data.buildId) {
+              if (isNewerBuild(data.buildId, CLIENT_BUILD_ID)) {
+                triggerAppReload('version_json_newer');
+              }
               return;
             }
           }
         } catch(e) {}
 
-        // Fallback: check index.html meta tag
+        // Fallback only if version.json could not be fetched or parsed
         checkMetaTagVersion();
       }
 
-      // Check 3: Check meta tag on index.html
+      // Check 3: Fallback meta tag check on index.html
       async function checkMetaTagVersion() {
         if (isUpdating) return;
         if (!window.location.protocol.startsWith('http')) return;
@@ -23489,8 +23528,8 @@ function App() {
           const match = text.match(/<meta\s+name=["']app-build-id["']\s+content=["']([^"']+)["']/i);
           if (match && match[1]) {
             const remoteBuildId = match[1];
-            if (CLIENT_BUILD_ID && remoteBuildId !== CLIENT_BUILD_ID && remoteBuildId !== '__BUILD_TIMESTAMP__') {
-              triggerAppReload('build_id_mismatch');
+            if (isNewerBuild(remoteBuildId, CLIENT_BUILD_ID)) {
+              triggerAppReload('build_id_newer');
             }
           }
         } catch(e) {}
@@ -23503,21 +23542,8 @@ function App() {
       // 1. Hook up Firestore Real-time Push
       initFirestoreVersionListener();
 
-      // 2. Initial static checks (at 2s and 6s)
-      setTimeout(performUpdateCheck, 2000);
-      setTimeout(performUpdateCheck, 6000);
-
-      // 3. Periodic polling every 12 seconds
-      setInterval(performUpdateCheck, 12000);
-
-      // 4. Check immediately upon returning to the window/tab or phone unlock
-      window.addEventListener('focus', performUpdateCheck);
-      window.addEventListener('online', performUpdateCheck);
-      document.addEventListener('visibilitychange', function() {
-        if (document.visibilityState === 'visible') {
-          performUpdateCheck();
-        }
-      });
+      // 2. Single startup check on app open
+      setTimeout(performUpdateCheck, 2500);
 
       window.__checkForUpdates = performUpdateCheck;
       window.__triggerAppReload = triggerAppReload;
