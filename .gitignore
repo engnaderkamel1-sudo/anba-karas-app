@@ -1,0 +1,5 @@
+*.bak
+add_btn.ps1
+btn_snippet.txt
+clean_*.ps1
+.backup_trash/

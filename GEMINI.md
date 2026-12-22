@@ -38,6 +38,7 @@ To conserve 70% to 80% of tokens and avoid context overflow:
 
 ## 4. 🚀 Build & Deployment Protocol:
 After receiving user approval and making approved edits:
-1. Run `D:\Nader\المنيا\App\build.ps1` to re-bundle `index.html`.
-2. Push to GitHub and trigger Firestore update via `push_to_github.ps1`.
-3. Inform the user concisely of the outcome.
+1. Locally, you may run `D:\Nader\المنيا\App\build.ps1` (or `node build.mjs` inside `D:\Nader\المنيا\App`) to verify the bundle.
+2. The local Git repository is at `D:\Nader\المنيا\App` (connected to `engnaderkamel1-sudo/anba-karas-app`). Always run `git pull` before starting work and `git push` after changes.
+3. On Vercel, `vercel.json` automatically runs `node build.mjs` on every push to `main` (so cloud/mobile edits to `src/` automatically build `index.html` and `version.json`).
+4. Inform the user concisely of the outcome.

@@ -1,4 +1,6 @@
 {
+  "buildCommand": "node build.mjs",
+  "outputDirectory": ".",
   "headers": [
     {
       "source": "/anba_karas_splash.jpg",
